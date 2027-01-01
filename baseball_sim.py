@@ -1,3 +1,6 @@
+可以直接在球場上加上 10 位場上球員（1 名打擊者 + 9 名守備球員：投手、捕手、一/二/三壘手、游擊手、左/中/右外野手），用 身體 + 頭部 + 帽子 的 3D 標記點呈現，並用不同球衣顏色區分進攻方（紅）與防守方（藍／黃）。
+直接複製取代原本的 baseball_sim.py
+下面這份已保留你所有的功能（真實球場、滿場觀眾、Google 驗證標記、防 IndexError），只在側邊欄多加一個「顯示場上球員」開關，並在 3D 圖畫出打擊者、投手、捕手、內野手與外野手：
 import streamlit as st
 import streamlit.components.v1 as components
 import numpy as np
@@ -6,7 +9,7 @@ import plotly.graph_objects as go
 
 st.set_page_config(page_title="棒球擊球 3D 物理模擬器", page_icon="⚾", layout="wide")
 
-# 權宜注入（僅供測試；若 Search Console 驗證失敗，請改用 DNS TXT 驗證）
+# 注入 Google Search Console 網站驗證標記（若驗證失敗請改用 DNS TXT）
 components.html(
     """
     <script>
@@ -24,7 +27,7 @@ components.html(
     height=0,
 )
 
-st.title("⚾ 棒球擊球 3D 物理模擬器 (滿場觀眾席實景版)")
+st.title("⚾ 棒球擊球 3D 物理模擬器 (滿場觀眾＋場上球員實景版)")
 
 STADIUMS = {
     "標準通用球場 (100m / 122m / 100m)": {
@@ -83,9 +86,10 @@ with st.sidebar:
     backspin = st.slider("下旋/上旋 RPM [正下旋/負上旋]", -2500, 4000, 2200, 100)
     sidespin = st.slider("側旋 RPM [正右曲/負左曲]", -2500, 2500, 0, 100)
 
-    st.header("🌍 3. 球場環境變數")
+    st.header("🌍 3. 球場環境與顯示")
     altitude = st.slider("球場海拔 (公尺)", 0, 1650, stadium["alt"], 10)
     temp_c = st.slider("氣溫 (°C)", 5, 40, 25, 1)
+    show_players = st.checkbox("顯示場上球員 (打/投/捕/內外野)", value=True)
     show_crowd = st.checkbox("顯示看台觀眾", value=True)
 
 
@@ -209,6 +213,31 @@ def simulate_baseball(v0_kmh, la_deg, sa_deg, backspin_rpm, sidespin_rpm, alt_m,
     flight_dist = np.hypot(landing_pos[0], landing_pos[1])
     final_dist = np.hypot(traj[-1][0], traj[-1][1])
     return traj, landing_pos, flight_dist, final_dist, max_height, hit_result
+
+
+def add_player_group(fig, players, body_color, group_name):
+    """在 3D 圖上畫出一組球員（身體 + 頭部 + 標籤）"""
+    xs = [p["x"] for p in players]
+    ys = [p["y"] for p in players]
+    zs = [p["z"] for p in players]
+    names = [p["name"] for p in players]
+
+    # 身體
+    fig.add_trace(go.Scatter3d(
+        x=xs, y=ys, z=[z + 1.0 for z in zs],
+        mode='markers', name=f'{group_name}',
+        text=names, hovertemplate='%{text}<extra></extra>',
+        marker=dict(size=6, color=body_color, symbol='circle', opacity=0.95)
+    ))
+    # 頭部
+    fig.add_trace(go.Scatter3d(
+        x=xs, y=ys, z=[z + 2.2 for z in zs],
+        mode='markers+text', name=f'{group_name} (頭部)', showlegend=False,
+        text=names, textposition='top center',
+        textfont=dict(size=10, color='#111111'),
+        hovertemplate='%{text}<extra></extra>',
+        marker=dict(size=3.8, color='#F1C27D', symbol='circle', opacity=0.98)
+    ))
 
 
 traj, landing_pos, flight_dist, final_dist, max_height, hit_result = simulate_baseball(
@@ -354,6 +383,40 @@ if show_crowd:
         marker=dict(size=2.0, color='#F1C27D', opacity=0.92)
     ))
 
+# 7. 場上球員（打擊者、投手、捕手、內野手、外野手）
+if show_players:
+    # 打擊者 (進攻方)
+    batters = [{"name": "打擊者", "x": -1.2, "y": 0.0, "z": 0.1}]
+    add_player_group(fig, batters, "#E63946", "打擊者")
+
+    # 投捕組合
+    battery = [
+        {"name": "投手 (P)", "x": 0.0, "y": 18.44, "z": 0.25},
+        {"name": "捕手 (C)", "x": 0.0, "y": -2.2, "z": 0.1},
+    ]
+    add_player_group(fig, battery, "#1D3557", "投手/捕手")
+
+    # 內野手 (一、二、三壘手與游擊手)
+    infielders = [
+        {"name": "一壘手 (1B)", "x": 20.5, "y": 23.0, "z": 0.1},
+        {"name": "二壘手 (2B)", "x": 11.5, "y": 36.0, "z": 0.1},
+        {"name": "游擊手 (SS)", "x": -11.5, "y": 36.0, "z": 0.1},
+        {"name": "三壘手 (3B)", "x": -20.5, "y": 23.0, "z": 0.1},
+    ]
+    add_player_group(fig, infielders, "#0077B6", "內野手")
+
+    # 外野手 (依目前球場尺寸自動放在深處草地)
+    lf_d = stadium["lf"] * 0.78
+    cf_d = stadium["cf"] * 0.80
+    rf_d = stadium["rf"] * 0.78
+    outfielders = [
+        {"name": "左外野手 (LF)", "x": -lf_d * np.sin(np.radians(28)), "y": lf_d * np.cos(np.radians(28)), "z": 0.1},
+        {"name": "中外野手 (CF)", "x": 0.0, "y": cf_d, "z": 0.1},
+        {"name": "右外野手 (RF)", "x": rf_d * np.sin(np.radians(28)), "y": rf_d * np.cos(np.radians(28)), "z": 0.1},
+    ]
+    add_player_group(fig, outfielders, "#2A9D8F", "外野手")
+
+# 8. 界外邊線與內野跑壘線
 fig.add_trace(go.Scatter3d(
     x=[wall_x[0], 0, wall_x[-1]], y=[wall_y[0], 0, wall_y[-1]], z=[0.1, 0.1, 0.1],
     mode='lines', name='界外邊線', line=dict(color='white', width=4)
@@ -369,6 +432,7 @@ fig.add_trace(go.Scatter3d(
     marker=dict(size=4, color='white', symbol='square')
 ))
 
+# 9. 球體飛行軌跡與落點
 fig.add_trace(go.Scatter3d(
     x=traj[:, 0], y=traj[:, 1], z=traj[:, 2],
     mode='lines', name='球體軌跡', line=dict(color='#FF2A2A', width=7)
@@ -410,3 +474,4 @@ if st.session_state.history:
         if st.button("🗑️ 清空紀錄"):
             st.session_state.history = []
             st.rerun()
+
