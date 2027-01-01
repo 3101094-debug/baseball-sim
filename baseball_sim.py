@@ -4,6 +4,7 @@ import pandas as pd
 import plotly.graph_objects as go
 
 st.set_page_config(page_title="棒球擊球 3D 物理模擬器", page_icon="⚾", layout="wide")
+
 st.title("⚾ 棒球擊球 3D 物理模擬器 (滿場觀眾席實景版)")
 
 STADIUMS = {
@@ -222,10 +223,11 @@ for a in angles:
     wall_y.append(wd * np.cos(np.radians(a)))
     wall_z.append(wh)
 
-wall_x = np.array(wall_x)
-wall_y = np.array(wall_y)
-wall_z = np.array(wall_z)
+wall_x = np.asarray(wall_x, dtype=float)
+wall_y = np.asarray(wall_y, dtype=float)
+wall_z = np.asarray(wall_z, dtype=float)
 
+# 1. 外野綠草地
 r_grid = np.linspace(0, 1, 15)
 a_grid = np.radians(angles)
 R, A = np.meshgrid(r_grid, a_grid)
@@ -240,6 +242,7 @@ fig.add_trace(go.Surface(
     showscale=False, name='外野草地', hoverinfo='skip', opacity=0.95
 ))
 
+# 2. 內野紅土區
 infield_r = np.linspace(0, 29.0, 8)
 R_in, A_in = np.meshgrid(infield_r, a_grid)
 X_dirt = R_in * np.sin(A_in)
@@ -252,6 +255,7 @@ fig.add_trace(go.Surface(
     showscale=False, name='內野紅土', hoverinfo='skip', opacity=1.0
 ))
 
+# 3. 實體立體全壘打牆
 X_wall = np.vstack([wall_x, wall_x])
 Y_wall = np.vstack([wall_y, wall_y])
 Z_wall = np.vstack([np.zeros_like(wall_z), wall_z])
@@ -262,10 +266,11 @@ fig.add_trace(go.Surface(
     showscale=False, name='全壘打圍牆', hoverinfo='skip', opacity=0.95
 ))
 
+# 4. 外野看台結構
 stand_depth = np.linspace(0, 22, 10)
-X_of_stands = np.outer(np.sin(a_grid), stand_depth) + wall_x[:, None]
-Y_of_stands = np.outer(np.cos(a_grid), stand_depth) + wall_y[:, None]
-Z_of_stands = wall_z[:, None] + (stand_depth[None, :] * 0.45)
+X_of_stands = np.asarray(np.outer(np.sin(a_grid), stand_depth) + wall_x[:, None], dtype=float)
+Y_of_stands = np.asarray(np.outer(np.cos(a_grid), stand_depth) + wall_y[:, None], dtype=float)
+Z_of_stands = np.asarray(wall_z[:, None] + (stand_depth[None, :] * 0.45), dtype=float)
 
 fig.add_trace(go.Surface(
     x=X_of_stands, y=Y_of_stands, z=Z_of_stands,
@@ -273,6 +278,7 @@ fig.add_trace(go.Surface(
     showscale=False, name='外野看台結構', hoverinfo='skip', opacity=0.92
 ))
 
+# 5. 內野 U 型看台結構（確保 X / Y / Z 維度完全一致）
 u_t = np.linspace(-1, 1, 70)
 u_x = u_t * (stadium["lf"] * np.sin(np.radians(45)) + 6)
 u_y = (np.abs(u_t) ** 1.35) * (stadium["lf"] * np.cos(np.radians(45))) - 18.0
@@ -282,9 +288,9 @@ nx = np.sign(u_x) * 0.7
 nx[np.abs(u_x) < 12] = u_x[np.abs(u_x) < 12] / 18.0
 ny = -np.sqrt(np.maximum(0.1, 1.0 - nx**2))
 
-X_in_stands = u_x[:, None] + np.outer(nx, in_depth)
-Y_in_stands = u_y[:, None] + np.outer(ny, in_depth)
-Z_in_stands = 1.2 + (in_depth[None, :] * 0.55)
+X_in_stands = np.asarray(u_x[:, None] + np.outer(nx, in_depth), dtype=float)
+Y_in_stands = np.asarray(u_y[:, None] + np.outer(ny, in_depth), dtype=float)
+Z_in_stands = np.broadcast_to(1.2 + (in_depth[None, :] * 0.55), X_in_stands.shape).copy()
 
 fig.add_trace(go.Surface(
     x=X_in_stands, y=Y_in_stands, z=Z_in_stands,
@@ -292,22 +298,25 @@ fig.add_trace(go.Surface(
     showscale=False, name='內野看台結構', hoverinfo='skip', opacity=0.92
 ))
 
+# 6. 看台觀眾（用同一個 shape 抽樣，避免 IndexError）
 if show_crowd:
     rng = np.random.default_rng(42)
     palette = ["#FF595E", "#FFCA3A", "#8AC926", "#1982C4", "#6A4C93", "#F1FAEE", "#F4A261"]
 
-    # 外野看台抽樣觀眾（身體 + 頭部）
-    of_idx_i = rng.integers(0, X_of_stands.shape[0], size=450)
-    of_idx_j = rng.integers(0, X_of_stands.shape[1], size=450)
-    ox = X_of_stands[of_idx_i, of_idx_j] + rng.normal(0, 0.8, size=450)
-    oy = Y_of_stands[of_idx_i, of_idx_j] + rng.normal(0, 0.8, size=450)
+    of_rows, of_cols = Z_of_stands.shape
+    of_n = min(450, of_rows * of_cols)
+    of_idx_i = rng.integers(0, of_rows, size=of_n)
+    of_idx_j = rng.integers(0, of_cols, size=of_n)
+    ox = X_of_stands[of_idx_i, of_idx_j] + rng.normal(0, 0.8, size=of_n)
+    oy = Y_of_stands[of_idx_i, of_idx_j] + rng.normal(0, 0.8, size=of_n)
     oz = Z_of_stands[of_idx_i, of_idx_j] + 0.6
 
-    # 內野看台抽樣觀眾
-    in_idx_i = rng.integers(0, X_in_stands.shape[0], size=450)
-    in_idx_j = rng.integers(0, X_in_stands.shape[1], size=450)
-    ix = X_in_stands[in_idx_i, in_idx_j] + rng.normal(0, 0.8, size=450)
-    iy = Y_in_stands[in_idx_i, in_idx_j] + rng.normal(0, 0.8, size=450)
+    in_rows, in_cols = Z_in_stands.shape
+    in_n = min(450, in_rows * in_cols)
+    in_idx_i = rng.integers(0, in_rows, size=in_n)
+    in_idx_j = rng.integers(0, in_cols, size=in_n)
+    ix = X_in_stands[in_idx_i, in_idx_j] + rng.normal(0, 0.8, size=in_n)
+    iy = Y_in_stands[in_idx_i, in_idx_j] + rng.normal(0, 0.8, size=in_n)
     iz = Z_in_stands[in_idx_i, in_idx_j] + 0.6
 
     cx = np.concatenate([ox, ix])
