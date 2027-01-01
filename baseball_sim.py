@@ -23,7 +23,7 @@ components.html(
     height=0,
 )
 
-st.title("⚾ 棒球擊球 3D 物理模擬器 (防穿地底＋視角修正版)")
+st.title("⚾ 棒球擊球 3D 物理模擬器 (自由視角＋防穿地底版)")
 
 STADIUMS = {
     "標準通用球場 (100m / 122m / 100m)": {
@@ -64,41 +64,60 @@ STADIUMS = {
     }
 }
 
-# 針對 aspectratio=(1.35, 1.25, 0.45) 重新校準的相機座標，避免卡在牆內或只剩中外野
-CAMERA_VIEWS = {
-    "打擊者第一人稱視角": dict(
-        eye=dict(x=-0.04, y=-0.34, z=0.14),
-        center=dict(x=0.0, y=0.35, z=0.04),
-        up=dict(x=0.0, y=0.0, z=1.0),
-    ),
-    "捕手後方視角": dict(
-        eye=dict(x=0.0, y=-0.42, z=0.16),
-        center=dict(x=0.0, y=0.35, z=0.04),
-        up=dict(x=0.0, y=0.0, z=1.0),
-    ),
-    "全景轉播視角": dict(
-        eye=dict(x=0.0, y=-1.45, z=0.72),
-        center=dict(x=0.0, y=0.22, z=0.02),
-        up=dict(x=0.0, y=0.0, z=1.0),
-    ),
-    "高空俯瞰視角": dict(
-        eye=dict(x=0.0, y=-0.18, z=2.15),
-        center=dict(x=0.0, y=0.22, z=0.0),
-        up=dict(x=0.0, y=1.0, z=0.0),
-    ),
+CAMERA_PRESETS = {
+    "打擊者第一人稱視角": {
+        "eye": (-0.04, -0.34, 0.14),
+        "center": (0.0, 0.35, 0.04),
+    },
+    "捕手後方視角": {
+        "eye": (0.0, -0.42, 0.16),
+        "center": (0.0, 0.35, 0.04),
+    },
+    "全景轉播視角": {
+        "eye": (0.0, -1.45, 0.72),
+        "center": (0.0, 0.22, 0.02),
+    },
+    "高空俯瞰視角": {
+        "eye": (0.0, -0.18, 2.15),
+        "center": (0.0, 0.22, 0.0),
+    },
 }
 
 if "history" not in st.session_state:
     st.session_state.history = []
 if "cam_reset_nonce" not in st.session_state:
     st.session_state.cam_reset_nonce = 0
+if "last_preset" not in st.session_state:
+    st.session_state.last_preset = "打擊者第一人稱視角"
 
 with st.sidebar:
-    st.header("🎥 視角與動畫")
-    camera_mode = st.selectbox("選擇攝影機視角", list(CAMERA_VIEWS.keys()), index=0)
-    if st.button("🔄 救回鏡頭（離開地底/重設視角）"):
+    st.header("🎥 視角與自由移動")
+    camera_mode = st.selectbox("快速視角", list(CAMERA_PRESETS.keys()), index=0)
+
+    if camera_mode != st.session_state.last_preset:
+        p = CAMERA_PRESETS[camera_mode]
+        st.session_state["cam_ex"], st.session_state["cam_ey"], st.session_state["cam_ez"] = p["eye"]
+        st.session_state["cam_cx"], st.session_state["cam_cy"], st.session_state["cam_cz"] = p["center"]
+        st.session_state.last_preset = camera_mode
+
+    preset = CAMERA_PRESETS[camera_mode]
+    with st.expander("🕹️ 自由移動鏡頭座標", expanded=True):
+        cam_ex = st.slider("鏡頭左右 X", -2.2, 2.2, float(preset["eye"][0]), 0.05, key="cam_ex")
+        cam_ey = st.slider("鏡頭前後 Y", -2.4, 2.2, float(preset["eye"][1]), 0.05, key="cam_ey")
+        cam_ez = st.slider("鏡頭高度 Z（防地底）", 0.05, 2.6, float(max(0.05, preset["eye"][2])), 0.05, key="cam_ez")
+        cam_zoom = st.slider("鏡頭縮放倍率", 0.5, 2.0, 1.0, 0.05, key="cam_zoom")
+        cam_cx = st.slider("看向目標 X", -0.8, 0.8, float(preset["center"][0]), 0.05, key="cam_cx")
+        cam_cy = st.slider("看向目標 Y", -0.4, 1.0, float(preset["center"][1]), 0.05, key="cam_cy")
+        cam_cz = st.slider("看向目標 Z", -0.2, 0.6, float(preset["center"][2]), 0.05, key="cam_cz")
+
+    if st.button("🔄 救回鏡頭（重設目前視角）"):
+        p = CAMERA_PRESETS[camera_mode]
+        st.session_state["cam_ex"], st.session_state["cam_ey"], st.session_state["cam_ez"] = p["eye"]
+        st.session_state["cam_cx"], st.session_state["cam_cy"], st.session_state["cam_cz"] = p["center"]
+        st.session_state["cam_zoom"] = 1.0
         st.session_state.cam_reset_nonce += 1
         st.rerun()
+
     pitch_speed_kmh = st.slider("投手球速 (km/h)", 110, 165, 148, 1)
     pitch_type = st.selectbox("球種軌跡", ["四縫線直球", "曲球 (下墜)", "滑球 (外角橫移)"])
 
@@ -336,7 +355,7 @@ wall_x = np.asarray(wall_x, dtype=float)
 wall_y = np.asarray(wall_y, dtype=float)
 wall_z = np.asarray(wall_z, dtype=float)
 
-# 0. 實心透明地板（地底遮罩）：z=-0.6 封住背面，避免手滑到地平線以下看到怪異切面
+# 0. 實心透明地板（地底遮罩）
 if show_ground_shield:
     gx = np.linspace(-165, 165, 2)
     gy = np.linspace(-85, 190, 2)
@@ -582,6 +601,13 @@ if enable_animation:
 else:
     updatemenus = []
 
+safe_ez = max(0.05, float(cam_ez))
+camera_dict = dict(
+    eye=dict(x=float(cam_ex) / cam_zoom, y=float(cam_ey) / cam_zoom, z=safe_ez / cam_zoom),
+    center=dict(x=float(cam_cx), y=float(cam_cy), z=float(cam_cz)),
+    up=dict(x=0.0, y=0.0, z=1.0),
+)
+
 fig.update_layout(
     showlegend=show_legend,
     legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0),
@@ -591,7 +617,7 @@ fig.update_layout(
         zaxis=dict(title='高度 (m)', range=[-6, 58], backgroundcolor="#EDF6F9", gridcolor="white"),
         aspectmode='manual',
         aspectratio=dict(x=1.35, y=1.25, z=0.45),
-        camera=CAMERA_VIEWS[camera_mode],
+        camera=camera_dict,
         dragmode='orbit',
     ),
     updatemenus=updatemenus,
@@ -599,7 +625,11 @@ fig.update_layout(
     height=540,
 )
 
-chart_key = f"stadium_3d_{camera_mode}_{st.session_state.cam_reset_nonce}_{selected_stadium_name}"
+chart_key = (
+    f"stadium_3d_{camera_mode}_{st.session_state.cam_reset_nonce}_"
+    f"{selected_stadium_name}_{cam_ex:.2f}_{cam_ey:.2f}_{safe_ez:.2f}_{cam_zoom:.2f}_"
+    f"{cam_cx:.2f}_{cam_cy:.2f}_{cam_cz:.2f}"
+)
 st.plotly_chart(fig, width="stretch", key=chart_key, config={"scrollZoom": False, "displaylogo": False})
 
 if st.session_state.history:
