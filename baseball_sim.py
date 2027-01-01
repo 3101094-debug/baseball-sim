@@ -23,7 +23,7 @@ components.html(
     height=0,
 )
 
-st.title("⚾ 棒球擊球 3D 物理模擬器 (實心基座＋視角修正版)")
+st.title("⚾ 棒球擊球 3D 物理模擬器 (防穿地底＋視角修正版)")
 
 STADIUMS = {
     "標準通用球場 (100m / 122m / 100m)": {
@@ -64,36 +64,41 @@ STADIUMS = {
     }
 }
 
-# 重新校準的視角：拉開一點距離並微抬頭，避免貼地或只看到中外野
+# 針對 aspectratio=(1.35, 1.25, 0.45) 重新校準的相機座標，避免卡在牆內或只剩中外野
 CAMERA_VIEWS = {
     "打擊者第一人稱視角": dict(
-        eye=dict(x=-0.16, y=-0.78, z=0.20),
-        center=dict(x=0.0, y=0.35, z=0.06),
+        eye=dict(x=-0.04, y=-0.34, z=0.14),
+        center=dict(x=0.0, y=0.35, z=0.04),
         up=dict(x=0.0, y=0.0, z=1.0),
     ),
     "捕手後方視角": dict(
-        eye=dict(x=0.0, y=-0.95, z=0.32),
+        eye=dict(x=0.0, y=-0.42, z=0.16),
         center=dict(x=0.0, y=0.35, z=0.04),
         up=dict(x=0.0, y=0.0, z=1.0),
     ),
     "全景轉播視角": dict(
-        eye=dict(x=0.0, y=-1.55, z=0.78),
+        eye=dict(x=0.0, y=-1.45, z=0.72),
         center=dict(x=0.0, y=0.22, z=0.02),
         up=dict(x=0.0, y=0.0, z=1.0),
     ),
     "高空俯瞰視角": dict(
-        eye=dict(x=0.0, y=-0.18, z=2.05),
-        center=dict(x=0.0, y=0.25, z=0.0),
+        eye=dict(x=0.0, y=-0.18, z=2.15),
+        center=dict(x=0.0, y=0.22, z=0.0),
         up=dict(x=0.0, y=1.0, z=0.0),
     ),
 }
 
 if "history" not in st.session_state:
     st.session_state.history = []
+if "cam_reset_nonce" not in st.session_state:
+    st.session_state.cam_reset_nonce = 0
 
 with st.sidebar:
     st.header("🎥 視角與動畫")
     camera_mode = st.selectbox("選擇攝影機視角", list(CAMERA_VIEWS.keys()), index=0)
+    if st.button("🔄 救回鏡頭（離開地底/重設視角）"):
+        st.session_state.cam_reset_nonce += 1
+        st.rerun()
     pitch_speed_kmh = st.slider("投手球速 (km/h)", 110, 165, 148, 1)
     pitch_type = st.selectbox("球種軌跡", ["四縫線直球", "曲球 (下墜)", "滑球 (外角橫移)"])
 
@@ -116,6 +121,7 @@ with st.sidebar:
     temp_c = st.slider("氣溫 (°C)", 5, 40, 25, 1)
     show_players = st.checkbox("顯示場上球員 (打/投/捕/內外野)", value=True)
     show_crowd = st.checkbox("顯示看台觀眾", value=True)
+    show_ground_shield = st.checkbox("實心透明地板（防地底遮罩）", value=True)
     show_legend = st.checkbox("顯示圖例", value=False)
     enable_animation = st.checkbox("啟用投球＋揮棒動畫影格", value=True)
 
@@ -318,27 +324,6 @@ if st.button("💾 儲存這球數據到比較表"):
 
 fig = go.Figure()
 
-# 0. 實心球場基座（避免手滑轉到地平線以下時看到白底或穿底）
-base_x = np.linspace(-190, 190, 2)
-base_y = np.linspace(-110, 215, 2)
-BX, BY = np.meshgrid(base_x, base_y)
-BZ_floor = np.full_like(BX, -18.0)
-fig.add_trace(go.Surface(
-    x=BX, y=BY, z=BZ_floor,
-    colorscale=[[0, '#2B2D42'], [1, '#2B2D42']],
-    showscale=False, name='球場地底基座', hoverinfo='skip', opacity=1.0
-))
-# 四周實心側裙（z: -18 -> 0）
-skirt_x = np.array([-190, 190, 190, -190, -190])
-skirt_y = np.array([-110, -110, 215, 215, -110])
-fig.add_trace(go.Surface(
-    x=np.vstack([skirt_x, skirt_x]),
-    y=np.vstack([skirt_y, skirt_y]),
-    z=np.vstack([np.full_like(skirt_x, -18.0), np.zeros_like(skirt_x)]),
-    colorscale=[[0, '#3D405B'], [1, '#3D405B']],
-    showscale=False, name='基座側裙', hoverinfo='skip', opacity=1.0
-))
-
 angles = np.linspace(-45, 45, 50)
 wall_x, wall_y, wall_z = [], [], []
 for a in angles:
@@ -350,6 +335,18 @@ for a in angles:
 wall_x = np.asarray(wall_x, dtype=float)
 wall_y = np.asarray(wall_y, dtype=float)
 wall_z = np.asarray(wall_z, dtype=float)
+
+# 0. 實心透明地板（地底遮罩）：z=-0.6 封住背面，避免手滑到地平線以下看到怪異切面
+if show_ground_shield:
+    gx = np.linspace(-165, 165, 2)
+    gy = np.linspace(-85, 190, 2)
+    GX, GY = np.meshgrid(gx, gy)
+    GZ = np.full_like(GX, -0.6)
+    fig.add_trace(go.Surface(
+        x=GX, y=GY, z=GZ,
+        colorscale=[[0, '#1B263B'], [1, '#1B263B']],
+        showscale=False, name='地底遮罩', hoverinfo='skip', opacity=0.98
+    ))
 
 # 1. 外野綠草地
 r_grid = np.linspace(0, 1, 15)
@@ -363,7 +360,7 @@ Z_grass = np.zeros_like(X_grass)
 fig.add_trace(go.Surface(
     x=X_grass, y=Y_grass, z=Z_grass,
     colorscale=[[0, '#4C9A2A'], [1, '#68BB59']],
-    showscale=False, name='外野草地', hoverinfo='skip', opacity=1.0
+    showscale=False, name='外野草地', hoverinfo='skip', opacity=0.96
 ))
 
 # 2. 內野紅土區
@@ -387,7 +384,7 @@ Z_wall = np.vstack([np.zeros_like(wall_z), wall_z])
 fig.add_trace(go.Surface(
     x=X_wall, y=Y_wall, z=Z_wall,
     colorscale=[[0, stadium["wall_color"]], [1, stadium["wall_color"]]],
-    showscale=False, name='全壘打圍牆', hoverinfo='skip', opacity=1.0
+    showscale=False, name='全壘打圍牆', hoverinfo='skip', opacity=0.95
 ))
 
 # 4. 外野看台結構
@@ -399,7 +396,7 @@ Z_of_stands = np.asarray(wall_z[:, None] + (stand_depth[None, :] * 0.45), dtype=
 fig.add_trace(go.Surface(
     x=X_of_stands, y=Y_of_stands, z=Z_of_stands,
     colorscale=[[0, '#495057'], [1, '#6C757D']],
-    showscale=False, name='外野看台結構', hoverinfo='skip', opacity=0.96
+    showscale=False, name='外野看台結構', hoverinfo='skip', opacity=0.92
 ))
 
 # 5. 內野 U 型看台結構
@@ -419,7 +416,7 @@ Z_in_stands = np.broadcast_to(1.2 + (in_depth[None, :] * 0.55), X_in_stands.shap
 fig.add_trace(go.Surface(
     x=X_in_stands, y=Y_in_stands, z=Z_in_stands,
     colorscale=[[0, '#343A40'], [1, '#495057']],
-    showscale=False, name='內野看台結構', hoverinfo='skip', opacity=0.96
+    showscale=False, name='內野看台結構', hoverinfo='skip', opacity=0.92
 ))
 
 # 6. 看台觀眾
@@ -451,12 +448,12 @@ if show_crowd:
     fig.add_trace(go.Scatter3d(
         x=cx, y=cy, z=cz + 0.5,
         mode='markers', name='觀眾 (身體)', hoverinfo='skip',
-        marker=dict(size=3.0, color=colors, opacity=0.92)
+        marker=dict(size=3.0, color=colors, opacity=0.88)
     ))
     fig.add_trace(go.Scatter3d(
         x=cx, y=cy, z=cz + 1.35,
         mode='markers', name='觀眾 (頭部)', hoverinfo='skip',
-        marker=dict(size=1.8, color='#F1C27D', opacity=0.95)
+        marker=dict(size=1.8, color='#F1C27D', opacity=0.92)
     ))
 
 # 7. 場上球員
@@ -591,7 +588,7 @@ fig.update_layout(
     scene=dict(
         xaxis=dict(title='左右 (m)', range=[-145, 145], backgroundcolor="#D8F3DC", gridcolor="white"),
         yaxis=dict(title='距離 (m)', range=[-65, 170], backgroundcolor="#D8F3DC", gridcolor="white"),
-        zaxis=dict(title='高度 (m)', range=[-18, 58], backgroundcolor="#EDF6F9", gridcolor="white"),
+        zaxis=dict(title='高度 (m)', range=[-6, 58], backgroundcolor="#EDF6F9", gridcolor="white"),
         aspectmode='manual',
         aspectratio=dict(x=1.35, y=1.25, z=0.45),
         camera=CAMERA_VIEWS[camera_mode],
@@ -602,7 +599,8 @@ fig.update_layout(
     height=540,
 )
 
-st.plotly_chart(fig, width="stretch", config={"scrollZoom": False, "displaylogo": False})
+chart_key = f"stadium_3d_{camera_mode}_{st.session_state.cam_reset_nonce}_{selected_stadium_name}"
+st.plotly_chart(fig, width="stretch", key=chart_key, config={"scrollZoom": False, "displaylogo": False})
 
 if st.session_state.history:
     st.subheader("📊 擊球測試紀錄表")
