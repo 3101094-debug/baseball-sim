@@ -4,37 +4,43 @@ import pandas as pd
 import plotly.graph_objects as go
 
 st.set_page_config(page_title="棒球擊球 3D 物理模擬器", page_icon="⚾", layout="wide")
-st.title("⚾ 棒球擊球 3D 物理模擬器 (真實球場版)")
+st.title("⚾ 棒球擊球 3D 物理模擬器 (立體球場實景版)")
 
 STADIUMS = {
     "標準通用球場 (100m / 122m / 100m)": {
         "lf": 100.0, "cf": 122.0, "rf": 100.0,
         "lf_h": 3.0, "cf_h": 3.0, "rf_h": 3.0, "alt": 0,
+        "wall_color": "#1D3557",
         "desc": "標準國際賽規格，左右對稱，全壘打牆高 3.0 公尺。"
     },
     "🇹🇼 台北大巨蛋 Taipei Dome": {
         "lf": 102.0, "cf": 122.0, "rf": 102.0,
         "lf_h": 3.5, "cf_h": 3.5, "rf_h": 3.5, "alt": 10,
+        "wall_color": "#003049",
         "desc": "台灣首座室內巨蛋，全壘打牆高 3.5 公尺，無風雨干擾。"
     },
     "🇹🇼 台中洲際棒球場": {
         "lf": 99.0, "cf": 122.0, "rf": 99.0,
         "lf_h": 3.6, "cf_h": 3.6, "rf_h": 3.6, "alt": 60,
+        "wall_color": "#023E8A",
         "desc": "台灣職棒與國際賽重要場地，全壘打牆高 3.6 公尺。"
     },
     "🇹🇼 高雄澄清湖棒球場": {
         "lf": 100.0, "cf": 122.0, "rf": 100.0,
         "lf_h": 3.5, "cf_h": 3.5, "rf_h": 3.5, "alt": 20,
+        "wall_color": "#1B4332",
         "desc": "南台灣指標性球場，左右外野 100 公尺，牆高 3.5 公尺。"
     },
     "🇺🇸 波士頓芬威球場 (綠色怪物)": {
         "lf": 94.5, "cf": 118.9, "rf": 92.0,
         "lf_h": 11.3, "cf_h": 5.2, "rf_h": 1.5, "alt": 6,
+        "wall_color": "#2D6A4F",
         "desc": "左外野僅 94.5m 但有高達 11.3m 的「綠色怪物」高牆；右外野標竿僅 92m 牆高 1.5m！"
     },
     "🇺🇸 紐約洋基球場 (左打者天堂)": {
         "lf": 97.0, "cf": 124.4, "rf": 95.7,
         "lf_h": 2.4, "cf_h": 2.4, "rf_h": 2.4, "alt": 15,
+        "wall_color": "#14213D",
         "desc": "右外野僅 95.7 公尺且圍牆低矮 (2.4m)，非常容易出現拉打全壘打。"
     }
 }
@@ -51,7 +57,7 @@ with st.sidebar:
     st.header("🏏 1. 擊球初始條件")
     exit_velo_kmh = st.slider("擊球初速 (km/h)", 80, 195, 165, 1)
     launch_angle = st.slider("仰角 Launch Angle (°)", -15, 65, 28, 1)
-    spray_angle = st.slider("噴射角 Spray Angle (°) [負左/正右]", -55, 55, -15, 1)
+    spray_angle = st.slider("噴射角 Spray Angle (°) [負左/正右]", -55, 55, -20, 1)
 
     st.header("🌀 2. 球體自轉 (Spin)")
     backspin = st.slider("下旋/上旋 RPM [正下旋/負上旋]", -2500, 4000, 2200, 100)
@@ -60,8 +66,6 @@ with st.sidebar:
     st.header("🌍 3. 球場環境變數")
     altitude = st.slider("球場海拔 (公尺)", 0, 1650, stadium["alt"], 10)
     temp_c = st.slider("氣溫 (°C)", 5, 40, 25, 1)
-
-    show_history_traj = st.checkbox("在 3D 圖疊加已儲存軌跡", value=True)
 
 
 def get_wall_info(angle_deg, std):
@@ -205,42 +209,12 @@ if st.button("💾 儲存這球數據到比較表"):
         "仰角(°)": launch_angle,
         "噴射角(°)": spray_angle,
         "飛行距離(m)": round(flight_dist, 1),
-        "最高點(m)": round(max_height, 1),
-        "traj": traj.copy()
+        "最高點(m)": round(max_height, 1)
     })
 
 fig = go.Figure()
 
-if show_history_traj:
-    for idx, item in enumerate(st.session_state.history[-5:], start=1):
-        ht = item["traj"]
-        fig.add_trace(go.Scatter3d(
-            x=ht[:, 0], y=ht[:, 1], z=ht[:, 2],
-            mode='lines',
-            name=f'紀錄 #{idx} ({item["初速(km/h)"]}km/h)',
-            line=dict(width=2, dash='dot'),
-            opacity=0.55
-        ))
-
-fig.add_trace(go.Scatter3d(
-    x=traj[:, 0], y=traj[:, 1], z=traj[:, 2],
-    mode='lines', name='目前球體軌跡', line=dict(color='#E63946', width=6)
-))
-fig.add_trace(go.Scatter3d(
-    x=[landing_pos[0]], y=[landing_pos[1]], z=[landing_pos[2]],
-    mode='markers', name='落點 / 過牆點',
-    marker=dict(size=7, color='#FFB703', symbol='diamond')
-))
-
-lf_x = -stadium["lf"] * np.sin(np.radians(45))
-lf_y = stadium["lf"] * np.cos(np.radians(45))
-rf_x = stadium["rf"] * np.sin(np.radians(45))
-rf_y = stadium["rf"] * np.cos(np.radians(45))
-
-fig.add_trace(go.Scatter3d(x=[0, lf_x], y=[0, lf_y], z=[0, 0], mode='lines', name='左外野邊線', line=dict(color='gray', width=3)))
-fig.add_trace(go.Scatter3d(x=[0, rf_x], y=[0, rf_y], z=[0, 0], mode='lines', name='右外野邊線', line=dict(color='gray', width=3)))
-
-angles = np.linspace(-45, 45, 60)
+angles = np.linspace(-45, 45, 50)
 wall_x, wall_y, wall_z = [], [], []
 for a in angles:
     wd, wh = get_wall_info(a, stadium)
@@ -248,39 +222,97 @@ for a in angles:
     wall_y.append(wd * np.cos(np.radians(a)))
     wall_z.append(wh)
 
-fig.add_trace(go.Scatter3d(x=wall_x, y=wall_y, z=wall_z, mode='lines', name='全壘打牆頂端', line=dict(color='#1D3557', width=5)))
-fig.add_trace(go.Scatter3d(x=wall_x, y=wall_y, z=[0]*len(wall_x), mode='lines', name='全壘打牆底部', line=dict(color='#457B9D', width=2, dash='dash')))
+r_grid = np.linspace(0, 1, 15)
+a_grid = np.radians(angles)
+R, A = np.meshgrid(r_grid, a_grid)
+wall_dists = np.array([get_wall_info(a, stadium)[0] for a in angles])[:, None]
+X_grass = (R * wall_dists) * np.sin(A)
+Y_grass = (R * wall_dists) * np.cos(A)
+Z_grass = np.zeros_like(X_grass)
+
+fig.add_trace(go.Surface(
+    x=X_grass, y=Y_grass, z=Z_grass,
+    colorscale=[[0, '#4C9A2A'], [1, '#68BB59']],
+    showscale=False, name='外野草地', hoverinfo='skip', opacity=0.95
+))
+
+infield_r = np.linspace(0, 29.0, 8)
+R_in, A_in = np.meshgrid(infield_r, a_grid)
+X_dirt = R_in * np.sin(A_in)
+Y_dirt = R_in * np.cos(A_in)
+Z_dirt = np.full_like(X_dirt, 0.05)
+
+fig.add_trace(go.Surface(
+    x=X_dirt, y=Y_dirt, z=Z_dirt,
+    colorscale=[[0, '#C68B59'], [1, '#D49A6A']],
+    showscale=False, name='內野紅土', hoverinfo='skip', opacity=1.0
+))
+
+X_wall = np.vstack([wall_x, wall_x])
+Y_wall = np.vstack([wall_y, wall_y])
+Z_wall = np.vstack([np.zeros_like(wall_z), wall_z])
+
+fig.add_trace(go.Surface(
+    x=X_wall, y=Y_wall, z=Z_wall,
+    colorscale=[[0, stadium["wall_color"]], [1, stadium["wall_color"]]],
+    lighting=dict(ambient=0.85, diffuse=0.35),
+    showscale=False, name='全壘打圍牆', hoverinfo='skip', opacity=0.92
+))
+
+lf_x, lf_y = wall_x[0], wall_y[0]
+rf_x, rf_y = wall_x[-1], wall_y[-1]
+fig.add_trace(go.Scatter3d(
+    x=[lf_x, 0, rf_x], y=[lf_y, 0, rf_y], z=[0.1, 0.1, 0.1],
+    mode='lines', name='界外邊線', line=dict(color='white', width=4)
+))
 
 base_dist = 27.43
 bx = [0, base_dist*np.sin(np.radians(45)), 0, -base_dist*np.sin(np.radians(45)), 0]
 by = [0, base_dist*np.cos(np.radians(45)), base_dist*np.sqrt(2), base_dist*np.cos(np.radians(45)), 0]
-fig.add_trace(go.Scatter3d(x=bx, y=by, z=[0]*5, mode='lines', name='內野跑壘線', line=dict(color='#A8DADC', width=2)))
+fig.add_trace(go.Scatter3d(
+    x=bx, y=by, z=[0.15]*5,
+    mode='lines+markers', name='壘包與跑壘線',
+    line=dict(color='white', width=3),
+    marker=dict(size=4, color='white', symbol='square')
+))
+
+fig.add_trace(go.Scatter3d(
+    x=traj[:, 0], y=traj[:, 1], z=traj[:, 2],
+    mode='lines', name='球體軌跡',
+    line=dict(color='#FF2A2A', width=7)
+))
+
+fig.add_trace(go.Scatter3d(
+    x=[landing_pos[0]], y=[landing_pos[1]], z=[landing_pos[2] + 0.3],
+    mode='markers', name='落點 / 過牆點',
+    marker=dict(size=8, color='#FFD166', symbol='diamond', line=dict(color='black', width=1))
+))
 
 fig.update_layout(
     scene=dict(
-        xaxis=dict(title='左右方向 (m)', range=[-110, 110]),
-        yaxis=dict(title='中外野距離 (m)', range=[0, 150]),
-        zaxis=dict(title='高度 (m)', range=[0, 50]),
+        xaxis=dict(title='左右 (m)', range=[-110, 110], backgroundcolor="#D8F3DC", gridcolor="white"),
+        yaxis=dict(title='距離 (m)', range=[-10, 145], backgroundcolor="#D8F3DC", gridcolor="white"),
+        zaxis=dict(title='高度 (m)', range=[0, 50], backgroundcolor="#EDF6F9", gridcolor="white"),
         aspectmode='manual',
         aspectratio=dict(x=1.4, y=1.1, z=0.45),
         camera=dict(eye=dict(x=0, y=-1.3, z=0.6))
     ),
     margin=dict(l=0, r=0, b=0, t=20),
-    height=550
+    height=560
 )
 
 st.plotly_chart(fig, use_container_width=True)
 
 if st.session_state.history:
     st.subheader("📊 擊球測試紀錄表")
-    df = pd.DataFrame([{k: v for k, v in row.items() if k != "traj"} for row in st.session_state.history])
+    df = pd.DataFrame(st.session_state.history)
     st.dataframe(df, use_container_width=True)
     c1, c2 = st.columns([1, 5])
     with c1:
         st.download_button(
             "📥 下載 CSV",
             df.to_csv(index=False).encode("utf-8-sig"),
-            "stadium_sim_records.csv",
+            "stadium_3d_records.csv",
             "text/csv"
         )
     with c2:
