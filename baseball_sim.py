@@ -6,7 +6,6 @@ import plotly.graph_objects as go
 
 st.set_page_config(page_title="棒球擊球 3D 物理模擬器", page_icon="⚾", layout="wide")
 
-# 注入 Google Search Console 網站驗證標記（若驗證失敗請改用 DNS TXT）
 components.html(
     """
     <script>
@@ -24,7 +23,7 @@ components.html(
     height=0,
 )
 
-st.title("⚾ 棒球擊球 3D 物理模擬器 (投球＋打擊動畫＋第一人稱版)")
+st.title("⚾ 棒球擊球 3D 物理模擬器 (滿場觀眾＋場上球員實景版)")
 
 STADIUMS = {
     "標準通用球場 (100m / 122m / 100m)": {
@@ -65,11 +64,28 @@ STADIUMS = {
     }
 }
 
+# 修正後的 3D 相機視角（全部使用正值/合理距離，避免穿模或擠成一團）
 CAMERA_VIEWS = {
-    "全景轉播視角": dict(eye=dict(x=0.0, y=-1.6, z=0.8), center=dict(x=0.0, y=0.25, z=0.0)),
-    "打擊者第一人稱視角": dict(eye=dict(x=-0.025, y=-0.42, z=-0.44), center=dict(x=0.0, y=0.35, z=-0.38)),
-    "捕手後方視角": dict(eye=dict(x=0.0, y=-0.46, z=-0.42), center=dict(x=0.0, y=0.4, z=-0.36)),
-    "高空俯瞰視角": dict(eye=dict(x=0.0, y=-0.25, z=2.1), center=dict(x=0.0, y=0.2, z=0.0)),
+    "打擊者第一人稱視角": dict(
+        eye=dict(x=-0.06, y=-0.22, z=0.08),
+        center=dict(x=0.0, y=0.65, z=0.04),
+        up=dict(x=0.0, y=0.0, z=1.0),
+    ),
+    "全景轉播視角": dict(
+        eye=dict(x=0.0, y=-1.35, z=0.68),
+        center=dict(x=0.0, y=0.25, z=0.02),
+        up=dict(x=0.0, y=0.0, z=1.0),
+    ),
+    "捕手後方視角": dict(
+        eye=dict(x=0.0, y=-0.38, z=0.14),
+        center=dict(x=0.0, y=0.75, z=0.05),
+        up=dict(x=0.0, y=0.0, z=1.0),
+    ),
+    "高空俯瞰視角": dict(
+        eye=dict(x=0.0, y=-0.12, z=1.95),
+        center=dict(x=0.0, y=0.25, z=0.0),
+        up=dict(x=0.0, y=1.0, z=0.0),
+    ),
 }
 
 if "history" not in st.session_state:
@@ -77,7 +93,7 @@ if "history" not in st.session_state:
 
 with st.sidebar:
     st.header("🎥 視角與動畫")
-    camera_mode = st.selectbox("選擇攝影機視角", list(CAMERA_VIEWS.keys()), index=1)
+    camera_mode = st.selectbox("選擇攝影機視角", list(CAMERA_VIEWS.keys()), index=0)
     pitch_speed_kmh = st.slider("投手球速 (km/h)", 110, 165, 148, 1)
     pitch_type = st.selectbox("球種軌跡", ["四縫線直球", "曲球 (下墜)", "滑球 (外角橫移)"])
 
@@ -100,6 +116,8 @@ with st.sidebar:
     temp_c = st.slider("氣溫 (°C)", 5, 40, 25, 1)
     show_players = st.checkbox("顯示場上球員 (打/投/捕/內外野)", value=True)
     show_crowd = st.checkbox("顯示看台觀眾", value=True)
+    show_legend = st.checkbox("顯示圖例", value=False)
+    enable_animation = st.checkbox("啟用投球＋揮棒動畫影格", value=True)
 
 
 def get_wall_info(angle_deg, std):
@@ -116,32 +134,31 @@ def get_wall_info(angle_deg, std):
     return dist, height
 
 
-def simulate_pitch(speed_kmh, ptype, n_steps=18):
-    """計算投手從投手丘投向本壘板的 3D 軌跡"""
+def simulate_pitch(ptype, n_steps=14):
     t = np.linspace(0.0, 1.0, n_steps)
     y = 18.44 * (1.0 - t)
     if ptype == "曲球 (下墜)":
         x = 0.25 * (t ** 2)
-        z = 1.85 - 0.85 * t - 0.9 * (t ** 2) + 0.9 * (t)
+        z = 1.85 - 0.85 * t
     elif ptype == "滑球 (外角橫移)":
         x = 0.1 + 0.75 * (t ** 2)
-        z = 1.80 - 0.80 * t - 0.25 * (t ** 2) + 0.25 * t
-    else:  # 四縫線直球
+        z = 1.80 - 0.80 * t
+    else:
         x = np.linspace(0.15, 0.0, n_steps)
         z = 1.85 - 0.85 * t
-    # 保證最後一格剛好接到擊球點 (0, 0, 1.0)
     x[-1], y[-1], z[-1] = 0.0, 0.0, 1.0
     return np.column_stack([x, y, z])
 
 
 def get_bat_segment(swing_progress):
-    """依揮棒進度 (0~1) 計算球棒兩端 3D 座標，做出揮棒掃過本壘板的動畫"""
-    # 右打者站在 (-1.2, 0.0, 1.0)
     pivot = np.array([-1.05, 0.0, 1.05])
-    # 角度從後方 -115 度快速揮到前方 +65 度
     ang = np.radians(-115.0 + 180.0 * swing_progress)
     bat_len = 1.65
-    tip = pivot + np.array([bat_len * np.cos(ang), bat_len * np.sin(ang), 0.18 - 0.25 * np.sin(swing_progress * np.pi)])
+    tip = pivot + np.array([
+        bat_len * np.cos(ang),
+        bat_len * np.sin(ang),
+        0.18 - 0.25 * np.sin(swing_progress * np.pi),
+    ])
     return [pivot[0], tip[0]], [pivot[1], tip[1]], [pivot[2], tip[2]]
 
 
@@ -261,7 +278,7 @@ def add_player_group(fig, players, body_color, group_name):
 
     fig.add_trace(go.Scatter3d(
         x=xs, y=ys, z=[z + 1.0 for z in zs],
-        mode='markers', name=f'{group_name}',
+        mode='markers', name=group_name,
         text=names, hovertemplate='%{text}<extra></extra>',
         marker=dict(size=6, color=body_color, symbol='circle', opacity=0.95)
     ))
@@ -275,7 +292,7 @@ def add_player_group(fig, players, body_color, group_name):
     ))
 
 
-pitch_traj = simulate_pitch(pitch_speed_kmh, pitch_type, n_steps=16)
+pitch_traj = simulate_pitch(pitch_type, n_steps=14)
 traj, landing_pos, flight_dist, final_dist, max_height, hit_result = simulate_baseball(
     exit_velo_kmh, launch_angle, spray_angle, backspin, sidespin, altitude, temp_c, stadium
 )
@@ -390,7 +407,7 @@ if show_crowd:
     palette = ["#FF595E", "#FFCA3A", "#8AC926", "#1982C4", "#6A4C93", "#F1FAEE", "#F4A261"]
 
     of_rows, of_cols = Z_of_stands.shape
-    of_n = min(400, of_rows * of_cols)
+    of_n = min(350, of_rows * of_cols)
     of_idx_i = rng.integers(0, of_rows, size=of_n)
     of_idx_j = rng.integers(0, of_cols, size=of_n)
     ox = X_of_stands[of_idx_i, of_idx_j] + rng.normal(0, 0.8, size=of_n)
@@ -398,7 +415,7 @@ if show_crowd:
     oz = Z_of_stands[of_idx_i, of_idx_j] + 0.6
 
     in_rows, in_cols = Z_in_stands.shape
-    in_n = min(400, in_rows * in_cols)
+    in_n = min(350, in_rows * in_cols)
     in_idx_i = rng.integers(0, in_rows, size=in_n)
     in_idx_j = rng.integers(0, in_cols, size=in_n)
     ix = X_in_stands[in_idx_i, in_idx_j] + rng.normal(0, 0.8, size=in_n)
@@ -413,12 +430,12 @@ if show_crowd:
     fig.add_trace(go.Scatter3d(
         x=cx, y=cy, z=cz + 0.5,
         mode='markers', name='觀眾 (身體)', hoverinfo='skip',
-        marker=dict(size=3.2, color=colors, opacity=0.88)
+        marker=dict(size=3.0, color=colors, opacity=0.88)
     ))
     fig.add_trace(go.Scatter3d(
         x=cx, y=cy, z=cz + 1.35,
         mode='markers', name='觀眾 (頭部)', hoverinfo='skip',
-        marker=dict(size=2.0, color='#F1C27D', opacity=0.92)
+        marker=dict(size=1.8, color='#F1C27D', opacity=0.92)
     ))
 
 # 7. 場上球員
@@ -460,14 +477,14 @@ fig.add_trace(go.Scatter3d(
     marker=dict(size=4, color='white', symbol='square')
 ))
 
-# 9. 靜態完整軌跡參考線 + 動態動畫物件（最後三個 trace 給 frames 更新）
+# 9. 軌跡與落點
 fig.add_trace(go.Scatter3d(
     x=pitch_traj[:, 0], y=pitch_traj[:, 1], z=pitch_traj[:, 2],
     mode='lines', name='投球軌跡參考', line=dict(color='#00B4D8', width=3, dash='dot')
 ))
 fig.add_trace(go.Scatter3d(
     x=traj[:, 0], y=traj[:, 1], z=traj[:, 2],
-    mode='lines', name='擊球軌跡參考', line=dict(color='#FF2A2A', width=4), opacity=0.45
+    mode='lines', name='擊球軌跡參考', line=dict(color='#FF2A2A', width=5)
 ))
 fig.add_trace(go.Scatter3d(
     x=[landing_pos[0]], y=[landing_pos[1]], z=[landing_pos[2] + 0.3],
@@ -475,80 +492,67 @@ fig.add_trace(go.Scatter3d(
     marker=dict(size=8, color='#FFD166', symbol='diamond', line=dict(color='black', width=1))
 ))
 
-# 動態 trace：球棒、動態棒球、動態尾跡
 init_bat_x, init_bat_y, init_bat_z = get_bat_segment(0.0)
 bat_trace_idx = len(fig.data)
 fig.add_trace(go.Scatter3d(
     x=init_bat_x, y=init_bat_y, z=init_bat_z,
-    mode='lines', name='球棒 (揮棒動畫)', line=dict(color='#D4A373', width=9)
+    mode='lines', name='球棒', line=dict(color='#D4A373', width=9)
 ))
 ball_trace_idx = len(fig.data)
 fig.add_trace(go.Scatter3d(
     x=[pitch_traj[0, 0]], y=[pitch_traj[0, 1]], z=[pitch_traj[0, 2]],
-    mode='markers', name='棒球 (動畫中)',
+    mode='markers', name='棒球',
     marker=dict(size=7, color='white', line=dict(color='#E63946', width=2))
 ))
 trail_trace_idx = len(fig.data)
 fig.add_trace(go.Scatter3d(
     x=[pitch_traj[0, 0]], y=[pitch_traj[0, 1]], z=[pitch_traj[0, 2]],
-    mode='lines', name='動態飛行軌跡', line=dict(color='#FFD166', width=6)
+    mode='lines', name='動態尾跡', line=dict(color='#FFD166', width=6)
 ))
 
-# 10. 建立投球 + 揮棒 + 擊球飛行 連續影格 (frames)
-hit_sample_idx = np.linspace(0, len(traj) - 1, 32, dtype=int)
-hit_pts = traj[hit_sample_idx]
-frames = []
+if enable_animation:
+    hit_sample_idx = np.linspace(0, len(traj) - 1, 24, dtype=int)
+    hit_pts = traj[hit_sample_idx]
+    frames = []
 
-# 階段 A：投手投球到本壘板，打擊者準備並開始揮棒
-for i in range(len(pitch_traj)):
-    swing_p = max(0.0, (i - len(pitch_traj) * 0.65) / (len(pitch_traj) * 0.35))
-    bx_s, by_s, bz_s = get_bat_segment(min(0.55, swing_p * 0.55))
-    frames.append(go.Frame(
-        name=f"p_{i}",
-        data=[
-            go.Scatter3d(x=bx_s, y=by_s, z=bz_s),
-            go.Scatter3d(x=[pitch_traj[i, 0]], y=[pitch_traj[i, 1]], z=[pitch_traj[i, 2]]),
-            go.Scatter3d(x=pitch_traj[:i + 1, 0], y=pitch_traj[:i + 1, 1], z=pitch_traj[:i + 1, 2],
-                         line=dict(color='#00B4D8', width=6)),
-        ],
-        traces=[bat_trace_idx, ball_trace_idx, trail_trace_idx]
-    ))
+    for i in range(len(pitch_traj)):
+        swing_p = max(0.0, (i - len(pitch_traj) * 0.65) / (len(pitch_traj) * 0.35))
+        bx_s, by_s, bz_s = get_bat_segment(min(0.55, swing_p * 0.55))
+        frames.append(go.Frame(
+            name=f"p_{i}",
+            data=[
+                go.Scatter3d(x=bx_s, y=by_s, z=bz_s),
+                go.Scatter3d(x=[pitch_traj[i, 0]], y=[pitch_traj[i, 1]], z=[pitch_traj[i, 2]]),
+                go.Scatter3d(x=pitch_traj[:i + 1, 0], y=pitch_traj[:i + 1, 1], z=pitch_traj[:i + 1, 2],
+                             line=dict(color='#00B4D8', width=6)),
+            ],
+            traces=[bat_trace_idx, ball_trace_idx, trail_trace_idx]
+        ))
 
-# 階段 B：擊球瞬間完成揮棒 + 球飛向外野
-for i in range(len(hit_pts)):
-    swing_p = min(1.0, 0.55 + (i / 6.0) * 0.45)
-    bx_s, by_s, bz_s = get_bat_segment(swing_p)
-    frames.append(go.Frame(
-        name=f"h_{i}",
-        data=[
-            go.Scatter3d(x=bx_s, y=by_s, z=bz_s),
-            go.Scatter3d(x=[hit_pts[i, 0]], y=[hit_pts[i, 1]], z=[hit_pts[i, 2]]),
-            go.Scatter3d(x=hit_pts[:i + 1, 0], y=hit_pts[:i + 1, 1], z=hit_pts[:i + 1, 2],
-                         line=dict(color='#FF2A2A', width=6)),
-        ],
-        traces=[bat_trace_idx, ball_trace_idx, trail_trace_idx]
-    ))
+    for i in range(len(hit_pts)):
+        swing_p = min(1.0, 0.55 + (i / 5.0) * 0.45)
+        bx_s, by_s, bz_s = get_bat_segment(swing_p)
+        frames.append(go.Frame(
+            name=f"h_{i}",
+            data=[
+                go.Scatter3d(x=bx_s, y=by_s, z=bz_s),
+                go.Scatter3d(x=[hit_pts[i, 0]], y=[hit_pts[i, 1]], z=[hit_pts[i, 2]]),
+                go.Scatter3d(x=hit_pts[:i + 1, 0], y=hit_pts[:i + 1, 1], z=hit_pts[:i + 1, 2],
+                             line=dict(color='#FF2A2A', width=6)),
+            ],
+            traces=[bat_trace_idx, ball_trace_idx, trail_trace_idx]
+        ))
 
-fig.frames = frames
-
-fig.update_layout(
-    scene=dict(
-        xaxis=dict(title='左右 (m)', range=[-145, 145], backgroundcolor="#D8F3DC", gridcolor="white"),
-        yaxis=dict(title='距離 (m)', range=[-65, 170], backgroundcolor="#D8F3DC", gridcolor="white"),
-        zaxis=dict(title='高度 (m)', range=[0, 58], backgroundcolor="#EDF6F9", gridcolor="white"),
-        aspectmode='manual',
-        aspectratio=dict(x=1.35, y=1.25, z=0.45),
-        camera=CAMERA_VIEWS[camera_mode]
-    ),
-    updatemenus=[dict(
+    fig.frames = frames
+    updatemenus = [dict(
         type="buttons",
         showactive=False,
         x=0.02, y=0.04,
         buttons=[
             dict(
-                label="▶ 播放投球與打擊動畫",
+                label="▶ 播放",
                 method="animate",
-                args=[None, {"frame": {"duration": 55, "redraw": True}, "fromcurrent": True, "transition": {"duration": 0}}]
+                args=[None, {"frame": {"duration": 65, "redraw": True}, "fromcurrent": True, "transition": {"duration": 0}}]
             ),
             dict(
                 label="⏸ 暫停",
@@ -556,17 +560,32 @@ fig.update_layout(
                 args=[[None], {"frame": {"duration": 0, "redraw": False}, "mode": "immediate", "transition": {"duration": 0}}]
             ),
         ]
-    )],
+    )]
+else:
+    updatemenus = []
+
+fig.update_layout(
+    showlegend=show_legend,
+    legend=dict(orientation="h", yanchor="bottom", y=1.01, xanchor="left", x=0),
+    scene=dict(
+        xaxis=dict(title='左右 (m)', range=[-145, 145], backgroundcolor="#D8F3DC", gridcolor="white"),
+        yaxis=dict(title='距離 (m)', range=[-65, 170], backgroundcolor="#D8F3DC", gridcolor="white"),
+        zaxis=dict(title='高度 (m)', range=[0, 58], backgroundcolor="#EDF6F9", gridcolor="white"),
+        aspectmode='data',
+        camera=CAMERA_VIEWS[camera_mode],
+        dragmode='orbit',
+    ),
+    updatemenus=updatemenus,
     margin=dict(l=0, r=0, b=0, t=20),
-    height=640
+    height=520,
 )
 
-st.plotly_chart(fig, use_container_width=True)
+st.plotly_chart(fig, width="stretch", config={"scrollZoom": False, "displaylogo": False})
 
 if st.session_state.history:
     st.subheader("📊 擊球測試紀錄表")
     df = pd.DataFrame(st.session_state.history)
-    st.dataframe(df, use_container_width=True)
+    st.dataframe(df, width="stretch")
     c1, c2 = st.columns([1, 5])
     with c1:
         st.download_button(
