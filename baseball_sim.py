@@ -87,34 +87,24 @@ if "history" not in st.session_state:
     st.session_state.history = []
 if "cam_reset_nonce" not in st.session_state:
     st.session_state.cam_reset_nonce = 0
-if "last_preset" not in st.session_state:
-    st.session_state.last_preset = "打擊者第一人稱視角"
 
 with st.sidebar:
     st.header("🎥 視角與自由移動")
     camera_mode = st.selectbox("快速視角", list(CAMERA_PRESETS.keys()), index=0)
-
-    if camera_mode != st.session_state.last_preset:
-        p = CAMERA_PRESETS[camera_mode]
-        st.session_state["cam_ex"], st.session_state["cam_ey"], st.session_state["cam_ez"] = p["eye"]
-        st.session_state["cam_cx"], st.session_state["cam_cy"], st.session_state["cam_cz"] = p["center"]
-        st.session_state.last_preset = camera_mode
-
     preset = CAMERA_PRESETS[camera_mode]
-    with st.expander("🕹️ 自由移動鏡頭座標", expanded=True):
-        cam_ex = st.slider("鏡頭左右 X", -2.2, 2.2, float(preset["eye"][0]), 0.05, key="cam_ex")
-        cam_ey = st.slider("鏡頭前後 Y", -2.4, 2.2, float(preset["eye"][1]), 0.05, key="cam_ey")
-        cam_ez = st.slider("鏡頭高度 Z（防地底）", 0.05, 2.6, float(max(0.05, preset["eye"][2])), 0.05, key="cam_ez")
-        cam_zoom = st.slider("鏡頭縮放倍率", 0.5, 2.0, 1.0, 0.05, key="cam_zoom")
-        cam_cx = st.slider("看向目標 X", -0.8, 0.8, float(preset["center"][0]), 0.05, key="cam_cx")
-        cam_cy = st.slider("看向目標 Y", -0.4, 1.0, float(preset["center"][1]), 0.05, key="cam_cy")
-        cam_cz = st.slider("看向目標 Z", -0.2, 0.6, float(preset["center"][2]), 0.05, key="cam_cz")
 
-    if st.button("🔄 救回鏡頭（重設目前視角）"):
-        p = CAMERA_PRESETS[camera_mode]
-        st.session_state["cam_ex"], st.session_state["cam_ey"], st.session_state["cam_ez"] = p["eye"]
-        st.session_state["cam_cx"], st.session_state["cam_cy"], st.session_state["cam_cz"] = p["center"]
-        st.session_state["cam_zoom"] = 1.0
+    # 用獨立的微調鍵值（每次 reset 遞增 key），避免與 st.session_state 直接賦值衝突
+    rk = st.session_state.cam_reset_nonce
+    with st.expander("🕹️ 自由移動鏡頭微調", expanded=True):
+        dx = st.slider("微調左右 ΔX", -1.2, 1.2, 0.0, 0.05, key=f"dx_{rk}")
+        dy = st.slider("微調前後 ΔY", -1.2, 1.2, 0.0, 0.05, key=f"dy_{rk}")
+        dz = st.slider("微調高度 ΔZ（防地底）", -0.10, 1.5, 0.0, 0.05, key=f"dz_{rk}")
+        cam_zoom = st.slider("鏡頭縮放倍率", 0.5, 2.0, 1.0, 0.05, key=f"zoom_{rk}")
+        dcx = st.slider("微調目標 ΔCX", -0.5, 0.5, 0.0, 0.05, key=f"dcx_{rk}")
+        dcy = st.slider("微調目標 ΔCY", -0.5, 0.5, 0.0, 0.05, key=f"dcy_{rk}")
+        dcz = st.slider("微調目標 ΔCZ", -0.3, 0.4, 0.0, 0.05, key=f"dcz_{rk}")
+
+    if st.button("🔄 救回鏡頭（重設微調）"):
         st.session_state.cam_reset_nonce += 1
         st.rerun()
 
@@ -601,10 +591,16 @@ if enable_animation:
 else:
     updatemenus = []
 
-safe_ez = max(0.05, float(cam_ez))
+ex = preset["eye"][0] + dx
+ey = preset["eye"][1] + dy
+ez = max(0.05, preset["eye"][2] + dz)
+cx = preset["center"][0] + dcx
+cy = preset["center"][1] + dcy
+cz = preset["center"][2] + dcz
+
 camera_dict = dict(
-    eye=dict(x=float(cam_ex) / cam_zoom, y=float(cam_ey) / cam_zoom, z=safe_ez / cam_zoom),
-    center=dict(x=float(cam_cx), y=float(cam_cy), z=float(cam_cz)),
+    eye=dict(x=ex / cam_zoom, y=ey / cam_zoom, z=ez / cam_zoom),
+    center=dict(x=cx, y=cy, z=cz),
     up=dict(x=0.0, y=0.0, z=1.0),
 )
 
@@ -626,16 +622,15 @@ fig.update_layout(
 )
 
 chart_key = (
-    f"stadium_3d_{camera_mode}_{st.session_state.cam_reset_nonce}_"
-    f"{selected_stadium_name}_{cam_ex:.2f}_{cam_ey:.2f}_{safe_ez:.2f}_{cam_zoom:.2f}_"
-    f"{cam_cx:.2f}_{cam_cy:.2f}_{cam_cz:.2f}"
+    f"stadium_3d_{camera_mode}_{rk}_{selected_stadium_name}_"
+    f"{dx:.2f}_{dy:.2f}_{dz:.2f}_{cam_zoom:.2f}_{dcx:.2f}_{dcy:.2f}_{dcz:.2f}"
 )
-st.plotly_chart(fig, width="stretch", key=chart_key, config={"scrollZoom": False, "displaylogo": False})
+st.plotly_chart(fig, use_container_width=True, key=chart_key, config={"scrollZoom": False, "displaylogo": False})
 
 if st.session_state.history:
     st.subheader("📊 擊球測試紀錄表")
     df = pd.DataFrame(st.session_state.history)
-    st.dataframe(df, width="stretch")
+    st.dataframe(df, use_container_width=True)
     c1, c2 = st.columns([1, 5])
     with c1:
         st.download_button(
