@@ -64,7 +64,6 @@ STADIUMS = {
     }
 }
 
-# 真正面向投手丘與外野的相機座標（搭配 aspectratio=(1.35, 1.25, 0.45)）
 CAMERA_PRESETS = {
     "打擊者第一人稱視角": {
         "eye": (-0.015, -0.05, 0.055),
@@ -246,13 +245,11 @@ def simulate_baseball(v0_kmh, la_deg, sa_deg, backspin_rpm, sidespin_rpm, alt_m,
 
 
 def add_detailed_players(fig, players, jersey_color, cap_color, group_name):
-    """較精緻的 3D 人形：雙腿、軀幹、肩膀、頭、球帽"""
     xs = np.array([p["x"] for p in players], dtype=float)
     ys = np.array([p["y"] for p in players], dtype=float)
     zs = np.array([p["z"] for p in players], dtype=float)
     names = [p["name"] for p in players]
 
-    # 雙腿
     leg_x = np.concatenate([xs - 0.22, xs + 0.22])
     leg_y = np.concatenate([ys, ys])
     leg_z = np.concatenate([zs + 0.45, zs + 0.45])
@@ -262,7 +259,6 @@ def add_detailed_players(fig, players, jersey_color, cap_color, group_name):
         marker=dict(size=4.2, color='#334155', opacity=0.95)
     ))
 
-    # 軀幹
     fig.add_trace(go.Scatter3d(
         x=xs, y=ys, z=zs + 1.15,
         mode='markers', name=group_name,
@@ -270,7 +266,6 @@ def add_detailed_players(fig, players, jersey_color, cap_color, group_name):
         marker=dict(size=7.5, color=jersey_color, opacity=0.98)
     ))
 
-    # 肩膀寬度感
     sh_x = np.concatenate([xs - 0.48, xs + 0.48])
     sh_y = np.concatenate([ys, ys])
     sh_z = np.concatenate([zs + 1.55, zs + 1.55])
@@ -280,14 +275,12 @@ def add_detailed_players(fig, players, jersey_color, cap_color, group_name):
         marker=dict(size=4.5, color=jersey_color, opacity=0.95)
     ))
 
-    # 頭部
     fig.add_trace(go.Scatter3d(
         x=xs, y=ys, z=zs + 2.02,
         mode='markers', name=f'{group_name} (頭)', showlegend=False, hoverinfo='skip',
         marker=dict(size=4.6, color='#F1C27D', opacity=0.99)
     ))
 
-    # 球帽 + 名稱標籤
     fig.add_trace(go.Scatter3d(
         x=xs, y=ys, z=zs + 2.38,
         mode='markers+text', name=f'{group_name} (帽)', showlegend=False,
@@ -317,7 +310,6 @@ def build_stadium_fig(
     wall_y = np.asarray(wall_y, dtype=float)
     wall_z = np.asarray(wall_z, dtype=float)
 
-    # 0. 實心防地底遮罩
     if show_ground_shield:
         gx = np.linspace(-165, 165, 2)
         gy = np.linspace(-85, 190, 2)
@@ -329,7 +321,6 @@ def build_stadium_fig(
             showscale=False, name='地底遮罩', hoverinfo='skip', opacity=0.99
         ))
 
-    # 1. 外野草地
     r_grid = np.linspace(0, 1, 15)
     a_grid = np.radians(angles)
     R, A = np.meshgrid(r_grid, a_grid)
@@ -342,7 +333,6 @@ def build_stadium_fig(
         showscale=False, name='外野草地', hoverinfo='skip', opacity=0.97
     ))
 
-    # 2. 內野紅土
     infield_r = np.linspace(0, 29.0, 8)
     R_in, A_in = np.meshgrid(infield_r, a_grid)
     fig.add_trace(go.Surface(
@@ -351,7 +341,6 @@ def build_stadium_fig(
         showscale=False, name='內野紅土', hoverinfo='skip', opacity=1.0
     ))
 
-    # 3. 全壘打牆
     fig.add_trace(go.Surface(
         x=np.vstack([wall_x, wall_x]), y=np.vstack([wall_y, wall_y]),
         z=np.vstack([np.zeros_like(wall_z), wall_z]),
@@ -359,7 +348,6 @@ def build_stadium_fig(
         showscale=False, name='全壘打圍牆', hoverinfo='skip', opacity=0.96
     ))
 
-    # 4. 外野看台
     stand_depth = np.linspace(0, 22, 10)
     X_of = np.asarray(np.outer(np.sin(a_grid), stand_depth) + wall_x[:, None], dtype=float)
     Y_of = np.asarray(np.outer(np.cos(a_grid), stand_depth) + wall_y[:, None], dtype=float)
@@ -370,7 +358,6 @@ def build_stadium_fig(
         showscale=False, name='外野看台', hoverinfo='skip', opacity=0.92
     ))
 
-    # 5. 內野看台
     u_t = np.linspace(-1, 1, 70)
     u_x = u_t * (stadium["lf"] * np.sin(np.radians(45)) + 6)
     u_y = (np.abs(u_t) ** 1.35) * (stadium["lf"] * np.cos(np.radians(45))) - 18.0
@@ -387,7 +374,6 @@ def build_stadium_fig(
         showscale=False, name='內野看台', hoverinfo='skip', opacity=0.92
     ))
 
-    # 6. 觀眾
     if show_crowd:
         rng = np.random.default_rng(42)
         palette = ["#FF595E", "#FFCA3A", "#8AC926", "#1982C4", "#6A4C93", "#F1FAEE", "#F4A261"]
@@ -404,7 +390,6 @@ def build_stadium_fig(
             marker=dict(size=3.0, color=colors, opacity=0.88)
         ))
 
-    # 7. 精緻場上球員
     if show_players:
         bx_pos = -1.2 if is_right_batter else 1.2
         add_detailed_players(fig, [{"name": "打擊者", "x": bx_pos, "y": batter_y, "z": 0.1}], "#DC2626", "#991B1B", "打擊者")
@@ -425,7 +410,6 @@ def build_stadium_fig(
             {"name": "右外野手 (RF)", "x": rf_d * np.sin(np.radians(28)), "y": rf_d * np.cos(np.radians(28)), "z": 0.1},
         ], "#0D9488", "#134E4A", "外野手")
 
-    # 8. 邊線與壘包
     fig.add_trace(go.Scatter3d(
         x=[wall_x[0], 0, wall_x[-1]], y=[wall_y[0], 0, wall_y[-1]], z=[0.1, 0.1, 0.1],
         mode='lines', name='界外邊線', line=dict(color='white', width=4)
@@ -438,7 +422,6 @@ def build_stadium_fig(
         line=dict(color='white', width=3), marker=dict(size=4, color='white', symbol='square')
     ))
 
-    # 9. 軌跡與落點
     if traj is not None and len(traj) > 1:
         fig.add_trace(go.Scatter3d(
             x=pitch_traj[:, 0], y=pitch_traj[:, 1], z=pitch_traj[:, 2],
@@ -454,7 +437,6 @@ def build_stadium_fig(
             marker=dict(size=8, color='#FFD166', symbol='diamond', line=dict(color='black', width=1))
         ))
 
-    # 10. 球棒與動畫
     init_bx, init_by, init_bz = get_bat_segment(0.0, is_right=is_right, y_offset=batter_y)
     bat_idx = len(fig.data)
     fig.add_trace(go.Scatter3d(x=init_bx, y=init_by, z=init_bz, mode='lines', name='球棒', line=dict(color='#D4A373', width=9)))
@@ -500,7 +482,7 @@ def build_stadium_fig(
             ]
         )]
 
-    preset = CAMERA_PRESETS[camera_mode]
+    preset = CAMERA_PRESETS.get(camera_mode, CAMERA_PRESETS["全景轉播視角"])
     ex, ey, ez = preset["eye"]
     cx, cy, cz = preset["center"]
     camera_dict = dict(
@@ -532,9 +514,6 @@ def build_stadium_fig(
 
 tab_sim, tab_game = st.tabs(["📐 3D 物理模擬器（純物理）", "🎮 打擊小遊戲（揮棒＋數值結算）"])
 
-# =========================================================
-# 分頁 1：純 3D 物理模擬器（不含打擊操控）
-# =========================================================
 with tab_sim:
     with st.sidebar:
         st.header("🏟️ 球場與視角")
@@ -598,9 +577,6 @@ with tab_sim:
         st.subheader("📊 物理模擬紀錄表")
         st.dataframe(pd.DataFrame(st.session_state.history), use_container_width=True)
 
-# =========================================================
-# 分頁 2：互動打擊小遊戲（揮棒＋擊球後顯示數值）
-# =========================================================
 with tab_game:
     g_col1, g_col2, g_col3, g_col4 = st.columns(4)
     game_std_name = g_col1.selectbox("比賽球場", list(STADIUMS.keys()), key="game_std")
