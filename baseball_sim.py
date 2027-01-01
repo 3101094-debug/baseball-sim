@@ -1,6 +1,3 @@
-可以直接在球場上加上 10 位場上球員（1 名打擊者 + 9 名守備球員：投手、捕手、一/二/三壘手、游擊手、左/中/右外野手），用 身體 + 頭部 + 帽子 的 3D 標記點呈現，並用不同球衣顏色區分進攻方（紅）與防守方（藍／黃）。
-直接複製取代原本的 baseball_sim.py
-下面這份已保留你所有的功能（真實球場、滿場觀眾、Google 驗證標記、防 IndexError），只在側邊欄多加一個「顯示場上球員」開關，並在 3D 圖畫出打擊者、投手、捕手、內野手與外野手：
 import streamlit as st
 import streamlit.components.v1 as components
 import numpy as np
@@ -474,4 +471,3 @@ if st.session_state.history:
         if st.button("🗑️ 清空紀錄"):
             st.session_state.history = []
             st.rerun()
-
