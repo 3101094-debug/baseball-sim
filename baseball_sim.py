@@ -1,9 +1,28 @@
 import streamlit as st
+import streamlit.components.v1 as components
 import numpy as np
 import pandas as pd
 import plotly.graph_objects as go
 
 st.set_page_config(page_title="棒球擊球 3D 物理模擬器", page_icon="⚾", layout="wide")
+
+# 權宜注入（僅供測試；若 Search Console 驗證失敗，請改用 DNS TXT 驗證）
+components.html(
+    """
+    <script>
+        try {
+            var head = window.parent.document.getElementsByTagName('head')[0];
+            if (head && !window.parent.document.querySelector('meta[name="google-site-verification"]')) {
+                var meta = window.parent.document.createElement('meta');
+                meta.name = "google-site-verification";
+                meta.content = "edMsPWE-E466XjcPHQmjCt0Ly-UuNYHwr98KCB2b-_c";
+                head.appendChild(meta);
+            }
+        } catch (e) {}
+    </script>
+    """,
+    height=0,
+)
 
 st.title("⚾ 棒球擊球 3D 物理模擬器 (滿場觀眾席實景版)")
 
@@ -278,7 +297,7 @@ fig.add_trace(go.Surface(
     showscale=False, name='外野看台結構', hoverinfo='skip', opacity=0.92
 ))
 
-# 5. 內野 U 型看台結構（確保 X / Y / Z 維度完全一致）
+# 5. 內野 U 型看台結構
 u_t = np.linspace(-1, 1, 70)
 u_x = u_t * (stadium["lf"] * np.sin(np.radians(45)) + 6)
 u_y = (np.abs(u_t) ** 1.35) * (stadium["lf"] * np.cos(np.radians(45))) - 18.0
@@ -298,7 +317,7 @@ fig.add_trace(go.Surface(
     showscale=False, name='內野看台結構', hoverinfo='skip', opacity=0.92
 ))
 
-# 6. 看台觀眾（用同一個 shape 抽樣，避免 IndexError）
+# 6. 看台觀眾
 if show_crowd:
     rng = np.random.default_rng(42)
     palette = ["#FF595E", "#FFCA3A", "#8AC926", "#1982C4", "#6A4C93", "#F1FAEE", "#F4A261"]
