@@ -23,7 +23,7 @@ components.html(
     height=0,
 )
 
-st.title("⚾ 棒球擊球 3D 物理模擬器 (自由縮放＋防穿地底版)")
+st.title("⚾ 棒球擊球 3D 物理模擬器 (打者操控＋自由縮放版)")
 
 STADIUMS = {
     "標準通用球場 (100m / 122m / 100m)": {
@@ -89,9 +89,21 @@ if "cam_reset_nonce" not in st.session_state:
     st.session_state.cam_reset_nonce = 0
 
 with st.sidebar:
+    st.header("🕹️ 操控打者")
+    batter_side = st.radio("打擊慣用", ["右打 (R)", "左打 (L)"], horizontal=True)
+    stance_offset = st.slider("站位前後微調 (m)", -0.8, 0.8, 0.0, 0.1)
+    swing_timing = st.select_slider("揮棒時機", options=["太早", "偏早", "準時", "偏慢", "太慢"], value="準時")
+    swing_approach = st.selectbox("揮棒策略", ["正常擊球", "全力拉打", "反方向推打", "高飛球追求"])
+
     st.header("🎥 視角與縮放")
     camera_mode = st.selectbox("快速視角", list(CAMERA_PRESETS.keys()), index=0)
-    preset = CAMERA_PRESETS[camera_mode]
+    preset = dict(
+        eye=tuple(CAMERA_PRESETS[camera_mode]["eye"]),
+        center=tuple(CAMERA_PRESETS[camera_mode]["center"]),
+    )
+    if camera_mode == "打擊者第一人稱視角":
+        side_eye_x = -0.04 if batter_side.startswith("右") else 0.04
+        preset["eye"] = (side_eye_x, -0.34, 0.14)
 
     rk = st.session_state.cam_reset_nonce
     cam_zoom = st.slider("縮放倍率（越大越近）", 0.4, 2.5, 1.0, 0.05, key=f"zoom_{rk}")
@@ -108,7 +120,7 @@ with st.sidebar:
     stadium = STADIUMS[selected_stadium_name]
     st.info(stadium["desc"])
 
-    st.header("🏏 1. 擊球初始條件")
+    st.header("🏏 1. 擊球基準條件")
     exit_velo_kmh = st.slider("擊球初速 (km/h)", 80, 195, 168, 1)
     launch_angle = st.slider("仰角 Launch Angle (°)", -15, 65, 29, 1)
     spray_angle = st.slider("噴射角 Spray Angle (°) [負左/正右]", -55, 55, -18, 1)
@@ -125,6 +137,30 @@ with st.sidebar:
     show_ground_shield = st.checkbox("實心透明地板（防地底遮罩）", value=True)
     show_legend = st.checkbox("顯示圖例", value=False)
     enable_animation = st.checkbox("啟用投球＋揮棒動畫影格", value=True)
+
+
+def apply_batter_controls(v0_kmh, la_deg, sa_deg, side, timing, approach):
+    is_right = side.startswith("右")
+    timing_sa = {"太早": -24.0, "偏早": -10.0, "準時": 0.0, "偏慢": 10.0, "太慢": 24.0}[timing]
+    timing_ev = {"太早": -14.0, "偏早": -4.0, "準時": 3.0, "偏慢": -5.0, "太慢": -16.0}[timing]
+    timing_la = {"太早": 4.0, "偏早": 1.0, "準時": 0.0, "偏慢": -3.0, "太慢": -8.0}[timing]
+
+    # 右打拉打為負角、左打拉打為正角
+    directed_sa = sa_deg + (timing_sa if is_right else -timing_sa)
+
+    if approach == "全力拉打":
+        ev_mod, la_mod, sa_mod = 6.0, 2.0, (-12.0 if is_right else 12.0)
+    elif approach == "反方向推打":
+        ev_mod, la_mod, sa_mod = -4.0, -2.0, (14.0 if is_right else -14.0)
+    elif approach == "高飛球追求":
+        ev_mod, la_mod, sa_mod = 2.0, 8.0, 0.0
+    else:
+        ev_mod, la_mod, sa_mod = 0.0, 0.0, 0.0
+
+    eff_ev = float(np.clip(v0_kmh + timing_ev + ev_mod, 70, 205))
+    eff_la = float(np.clip(la_deg + timing_la + la_mod, -20, 70))
+    eff_sa = float(np.clip(directed_sa + sa_mod, -60, 60))
+    return eff_ev, eff_la, eff_sa
 
 
 def get_wall_info(angle_deg, std):
@@ -157,9 +193,14 @@ def simulate_pitch(ptype, n_steps=14):
     return np.column_stack([x, y, z])
 
 
-def get_bat_segment(swing_progress):
-    pivot = np.array([-1.05, 0.0, 1.05])
-    ang = np.radians(-115.0 + 180.0 * swing_progress)
+def get_bat_segment(swing_progress, side, y_offset=0.0):
+    is_right = side.startswith("右")
+    pivot_x = -1.05 if is_right else 1.05
+    pivot = np.array([pivot_x, y_offset, 1.05])
+    if is_right:
+        ang = np.radians(-115.0 + 180.0 * swing_progress)
+    else:
+        ang = np.radians(-65.0 - 180.0 * swing_progress)
     bat_len = 1.65
     tip = pivot + np.array([
         bat_len * np.cos(ang),
@@ -299,26 +340,30 @@ def add_player_group(fig, players, body_color, group_name):
     ))
 
 
+eff_ev, eff_la, eff_sa = apply_batter_controls(
+    exit_velo_kmh, launch_angle, spray_angle, batter_side, swing_timing, swing_approach
+)
 pitch_traj = simulate_pitch(pitch_type, n_steps=14)
 traj, landing_pos, flight_dist, final_dist, max_height, hit_result = simulate_baseball(
-    exit_velo_kmh, launch_angle, spray_angle, backspin, sidespin, altitude, temp_c, stadium
+    eff_ev, eff_la, eff_sa, backspin, sidespin, altitude, temp_c, stadium
 )
 
 col1, col2, col3, col4 = st.columns([1.4, 1, 1, 1])
 col1.metric("擊球結果", hit_result or "進行中")
-col2.metric("落點/過牆距離", f"{flight_dist:.1f} m")
-col3.metric("最終停留距離", f"{final_dist:.1f} m")
+col2.metric("實際初速/仰角", f"{eff_ev:.0f} km/h / {eff_la:.0f}°")
+col3.metric("落點/過牆距離", f"{flight_dist:.1f} m")
 col4.metric("最高高度", f"{max_height:.1f} m")
 
 if st.button("💾 儲存這球數據到比較表"):
     st.session_state.history.append({
         "球場": selected_stadium_name.split(" ")[0],
+        "打席": batter_side,
+        "時機": swing_timing,
+        "策略": swing_approach,
         "結果": hit_result,
-        "球種": pitch_type,
-        "球速(km/h)": pitch_speed_kmh,
-        "初速(km/h)": exit_velo_kmh,
-        "仰角(°)": launch_angle,
-        "噴射角(°)": spray_angle,
+        "初速(km/h)": round(eff_ev, 1),
+        "仰角(°)": round(eff_la, 1),
+        "噴射角(°)": round(eff_sa, 1),
         "飛行距離(m)": round(flight_dist, 1),
         "最高點(m)": round(max_height, 1)
     })
@@ -459,7 +504,8 @@ if show_crowd:
 
 # 7. 場上球員
 if show_players:
-    add_player_group(fig, [{"name": "打擊者", "x": -1.2, "y": 0.0, "z": 0.1}], "#E63946", "打擊者")
+    batter_x = -1.2 if batter_side.startswith("右") else 1.2
+    add_player_group(fig, [{"name": f"打擊者 ({batter_side})", "x": batter_x, "y": stance_offset, "z": 0.1}], "#E63946", "打擊者")
     add_player_group(fig, [
         {"name": "投手 (P)", "x": 0.0, "y": 18.44, "z": 0.25},
         {"name": "捕手 (C)", "x": 0.0, "y": -2.2, "z": 0.1},
@@ -511,7 +557,7 @@ fig.add_trace(go.Scatter3d(
     marker=dict(size=8, color='#FFD166', symbol='diamond', line=dict(color='black', width=1))
 ))
 
-init_bat_x, init_bat_y, init_bat_z = get_bat_segment(0.0)
+init_bat_x, init_bat_y, init_bat_z = get_bat_segment(0.0, batter_side, stance_offset)
 bat_trace_idx = len(fig.data)
 fig.add_trace(go.Scatter3d(
     x=init_bat_x, y=init_bat_y, z=init_bat_z,
@@ -536,7 +582,7 @@ if enable_animation:
 
     for i in range(len(pitch_traj)):
         swing_p = max(0.0, (i - len(pitch_traj) * 0.65) / (len(pitch_traj) * 0.35))
-        bx_s, by_s, bz_s = get_bat_segment(min(0.55, swing_p * 0.55))
+        bx_s, by_s, bz_s = get_bat_segment(min(0.55, swing_p * 0.55), batter_side, stance_offset)
         frames.append(go.Frame(
             name=f"p_{i}",
             data=[
@@ -550,7 +596,7 @@ if enable_animation:
 
     for i in range(len(hit_pts)):
         swing_p = min(1.0, 0.55 + (i / 5.0) * 0.45)
-        bx_s, by_s, bz_s = get_bat_segment(swing_p)
+        bx_s, by_s, bz_s = get_bat_segment(swing_p, batter_side, stance_offset)
         frames.append(go.Frame(
             name=f"h_{i}",
             data=[
@@ -608,7 +654,10 @@ fig.update_layout(
     height=540,
 )
 
-chart_key = f"stadium_3d_{camera_mode}_{rk}_{selected_stadium_name}_{cam_zoom:.2f}"
+chart_key = (
+    f"stadium_3d_{camera_mode}_{rk}_{selected_stadium_name}_{cam_zoom:.2f}_"
+    f"{batter_side}_{stance_offset:.1f}_{swing_timing}_{swing_approach}"
+)
 st.plotly_chart(fig, use_container_width=True, key=chart_key, config={"scrollZoom": True, "displaylogo": False})
 
 if st.session_state.history:
