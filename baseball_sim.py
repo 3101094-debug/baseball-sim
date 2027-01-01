@@ -23,7 +23,7 @@ components.html(
     height=0,
 )
 
-st.title("⚾ 棒球擊球 3D 物理模擬器 (滿場觀眾＋場上球員實景版)")
+st.title("⚾ 棒球擊球 3D 物理模擬器 (實心基座＋視角修正版)")
 
 STADIUMS = {
     "標準通用球場 (100m / 122m / 100m)": {
@@ -64,25 +64,25 @@ STADIUMS = {
     }
 }
 
-# 修正後的 3D 相機視角（全部使用正值/合理距離，避免穿模或擠成一團）
+# 重新校準的視角：拉開一點距離並微抬頭，避免貼地或只看到中外野
 CAMERA_VIEWS = {
     "打擊者第一人稱視角": dict(
-        eye=dict(x=-0.06, y=-0.22, z=0.08),
-        center=dict(x=0.0, y=0.65, z=0.04),
-        up=dict(x=0.0, y=0.0, z=1.0),
-    ),
-    "全景轉播視角": dict(
-        eye=dict(x=0.0, y=-1.35, z=0.68),
-        center=dict(x=0.0, y=0.25, z=0.02),
+        eye=dict(x=-0.16, y=-0.78, z=0.20),
+        center=dict(x=0.0, y=0.35, z=0.06),
         up=dict(x=0.0, y=0.0, z=1.0),
     ),
     "捕手後方視角": dict(
-        eye=dict(x=0.0, y=-0.38, z=0.14),
-        center=dict(x=0.0, y=0.75, z=0.05),
+        eye=dict(x=0.0, y=-0.95, z=0.32),
+        center=dict(x=0.0, y=0.35, z=0.04),
+        up=dict(x=0.0, y=0.0, z=1.0),
+    ),
+    "全景轉播視角": dict(
+        eye=dict(x=0.0, y=-1.55, z=0.78),
+        center=dict(x=0.0, y=0.22, z=0.02),
         up=dict(x=0.0, y=0.0, z=1.0),
     ),
     "高空俯瞰視角": dict(
-        eye=dict(x=0.0, y=-0.12, z=1.95),
+        eye=dict(x=0.0, y=-0.18, z=2.05),
         center=dict(x=0.0, y=0.25, z=0.0),
         up=dict(x=0.0, y=1.0, z=0.0),
     ),
@@ -318,6 +318,27 @@ if st.button("💾 儲存這球數據到比較表"):
 
 fig = go.Figure()
 
+# 0. 實心球場基座（避免手滑轉到地平線以下時看到白底或穿底）
+base_x = np.linspace(-190, 190, 2)
+base_y = np.linspace(-110, 215, 2)
+BX, BY = np.meshgrid(base_x, base_y)
+BZ_floor = np.full_like(BX, -18.0)
+fig.add_trace(go.Surface(
+    x=BX, y=BY, z=BZ_floor,
+    colorscale=[[0, '#2B2D42'], [1, '#2B2D42']],
+    showscale=False, name='球場地底基座', hoverinfo='skip', opacity=1.0
+))
+# 四周實心側裙（z: -18 -> 0）
+skirt_x = np.array([-190, 190, 190, -190, -190])
+skirt_y = np.array([-110, -110, 215, 215, -110])
+fig.add_trace(go.Surface(
+    x=np.vstack([skirt_x, skirt_x]),
+    y=np.vstack([skirt_y, skirt_y]),
+    z=np.vstack([np.full_like(skirt_x, -18.0), np.zeros_like(skirt_x)]),
+    colorscale=[[0, '#3D405B'], [1, '#3D405B']],
+    showscale=False, name='基座側裙', hoverinfo='skip', opacity=1.0
+))
+
 angles = np.linspace(-45, 45, 50)
 wall_x, wall_y, wall_z = [], [], []
 for a in angles:
@@ -342,7 +363,7 @@ Z_grass = np.zeros_like(X_grass)
 fig.add_trace(go.Surface(
     x=X_grass, y=Y_grass, z=Z_grass,
     colorscale=[[0, '#4C9A2A'], [1, '#68BB59']],
-    showscale=False, name='外野草地', hoverinfo='skip', opacity=0.95
+    showscale=False, name='外野草地', hoverinfo='skip', opacity=1.0
 ))
 
 # 2. 內野紅土區
@@ -366,7 +387,7 @@ Z_wall = np.vstack([np.zeros_like(wall_z), wall_z])
 fig.add_trace(go.Surface(
     x=X_wall, y=Y_wall, z=Z_wall,
     colorscale=[[0, stadium["wall_color"]], [1, stadium["wall_color"]]],
-    showscale=False, name='全壘打圍牆', hoverinfo='skip', opacity=0.95
+    showscale=False, name='全壘打圍牆', hoverinfo='skip', opacity=1.0
 ))
 
 # 4. 外野看台結構
@@ -378,7 +399,7 @@ Z_of_stands = np.asarray(wall_z[:, None] + (stand_depth[None, :] * 0.45), dtype=
 fig.add_trace(go.Surface(
     x=X_of_stands, y=Y_of_stands, z=Z_of_stands,
     colorscale=[[0, '#495057'], [1, '#6C757D']],
-    showscale=False, name='外野看台結構', hoverinfo='skip', opacity=0.92
+    showscale=False, name='外野看台結構', hoverinfo='skip', opacity=0.96
 ))
 
 # 5. 內野 U 型看台結構
@@ -398,7 +419,7 @@ Z_in_stands = np.broadcast_to(1.2 + (in_depth[None, :] * 0.55), X_in_stands.shap
 fig.add_trace(go.Surface(
     x=X_in_stands, y=Y_in_stands, z=Z_in_stands,
     colorscale=[[0, '#343A40'], [1, '#495057']],
-    showscale=False, name='內野看台結構', hoverinfo='skip', opacity=0.92
+    showscale=False, name='內野看台結構', hoverinfo='skip', opacity=0.96
 ))
 
 # 6. 看台觀眾
@@ -430,12 +451,12 @@ if show_crowd:
     fig.add_trace(go.Scatter3d(
         x=cx, y=cy, z=cz + 0.5,
         mode='markers', name='觀眾 (身體)', hoverinfo='skip',
-        marker=dict(size=3.0, color=colors, opacity=0.88)
+        marker=dict(size=3.0, color=colors, opacity=0.92)
     ))
     fig.add_trace(go.Scatter3d(
         x=cx, y=cy, z=cz + 1.35,
         mode='markers', name='觀眾 (頭部)', hoverinfo='skip',
-        marker=dict(size=1.8, color='#F1C27D', opacity=0.92)
+        marker=dict(size=1.8, color='#F1C27D', opacity=0.95)
     ))
 
 # 7. 場上球員
@@ -570,14 +591,15 @@ fig.update_layout(
     scene=dict(
         xaxis=dict(title='左右 (m)', range=[-145, 145], backgroundcolor="#D8F3DC", gridcolor="white"),
         yaxis=dict(title='距離 (m)', range=[-65, 170], backgroundcolor="#D8F3DC", gridcolor="white"),
-        zaxis=dict(title='高度 (m)', range=[0, 58], backgroundcolor="#EDF6F9", gridcolor="white"),
-        aspectmode='data',
+        zaxis=dict(title='高度 (m)', range=[-18, 58], backgroundcolor="#EDF6F9", gridcolor="white"),
+        aspectmode='manual',
+        aspectratio=dict(x=1.35, y=1.25, z=0.45),
         camera=CAMERA_VIEWS[camera_mode],
         dragmode='orbit',
     ),
     updatemenus=updatemenus,
     margin=dict(l=0, r=0, b=0, t=20),
-    height=520,
+    height=540,
 )
 
 st.plotly_chart(fig, width="stretch", config={"scrollZoom": False, "displaylogo": False})
