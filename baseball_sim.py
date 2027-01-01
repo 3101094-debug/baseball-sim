@@ -4,7 +4,7 @@ import pandas as pd
 import plotly.graph_objects as go
 
 st.set_page_config(page_title="棒球擊球 3D 物理模擬器", page_icon="⚾", layout="wide")
-st.title("⚾ 棒球擊球 3D 物理模擬器 (360度立體球場版)")
+st.title("⚾ 棒球擊球 3D 物理模擬器 (滿場觀眾席實景版)")
 
 STADIUMS = {
     "標準通用球場 (100m / 122m / 100m)": {
@@ -66,6 +66,7 @@ with st.sidebar:
     st.header("🌍 3. 球場環境變數")
     altitude = st.slider("球場海拔 (公尺)", 0, 1650, stadium["alt"], 10)
     temp_c = st.slider("氣溫 (°C)", 5, 40, 25, 1)
+    show_crowd = st.checkbox("顯示看台觀眾", value=True)
 
 
 def get_wall_info(angle_deg, std):
@@ -261,34 +262,69 @@ fig.add_trace(go.Surface(
     showscale=False, name='全壘打圍牆', hoverinfo='skip', opacity=0.95
 ))
 
-stand_depth = np.linspace(0, 25, 8)
+stand_depth = np.linspace(0, 22, 10)
 X_of_stands = np.outer(np.sin(a_grid), stand_depth) + wall_x[:, None]
 Y_of_stands = np.outer(np.cos(a_grid), stand_depth) + wall_y[:, None]
-Z_of_stands = wall_z[:, None] + (stand_depth[None, :] * 0.55)
+Z_of_stands = wall_z[:, None] + (stand_depth[None, :] * 0.45)
 
 fig.add_trace(go.Surface(
     x=X_of_stands, y=Y_of_stands, z=Z_of_stands,
-    colorscale=[[0, '#3A86FF'], [0.5, '#FF006E'], [1, '#8338EC']],
-    showscale=False, name='外野觀眾席', hoverinfo='skip', opacity=0.85
+    colorscale=[[0, '#495057'], [1, '#6C757D']],
+    showscale=False, name='外野看台結構', hoverinfo='skip', opacity=0.92
 ))
 
-foul_angles_deg = np.linspace(45, 315, 60)
-foul_angles = np.radians(foul_angles_deg)
-norm_t = np.abs(np.linspace(-1, 1, 60))
-edge_ref = np.where(foul_angles_deg <= 180, stadium["rf"], stadium["lf"])
-base_edge_dist = 18.0 + (edge_ref - 18.0) * (norm_t ** 1.6)
+u_t = np.linspace(-1, 1, 70)
+u_x = u_t * (stadium["lf"] * np.sin(np.radians(45)) + 6)
+u_y = (np.abs(u_t) ** 1.35) * (stadium["lf"] * np.cos(np.radians(45))) - 18.0
 
-in_stand_depth = np.linspace(0, 26, 8)
-R_foul = base_edge_dist[:, None] + in_stand_depth[None, :]
-X_in_stands = R_foul * np.sin(foul_angles)[:, None]
-Y_in_stands = R_foul * np.cos(foul_angles)[:, None]
-Z_in_stands = 1.5 + (in_stand_depth[None, :] * 0.65)
+in_depth = np.linspace(0, 24, 10)
+nx = np.sign(u_x) * 0.7
+nx[np.abs(u_x) < 12] = u_x[np.abs(u_x) < 12] / 18.0
+ny = -np.sqrt(np.maximum(0.1, 1.0 - nx**2))
+
+X_in_stands = u_x[:, None] + np.outer(nx, in_depth)
+Y_in_stands = u_y[:, None] + np.outer(ny, in_depth)
+Z_in_stands = 1.2 + (in_depth[None, :] * 0.55)
 
 fig.add_trace(go.Surface(
     x=X_in_stands, y=Y_in_stands, z=Z_in_stands,
-    colorscale=[[0, '#1D3557'], [0.5, '#E63946'], [1, '#457B9D']],
-    showscale=False, name='內野觀眾席', hoverinfo='skip', opacity=0.85
+    colorscale=[[0, '#343A40'], [1, '#495057']],
+    showscale=False, name='內野看台結構', hoverinfo='skip', opacity=0.92
 ))
+
+if show_crowd:
+    rng = np.random.default_rng(42)
+    palette = ["#FF595E", "#FFCA3A", "#8AC926", "#1982C4", "#6A4C93", "#F1FAEE", "#F4A261"]
+
+    # 外野看台抽樣觀眾（身體 + 頭部）
+    of_idx_i = rng.integers(0, X_of_stands.shape[0], size=450)
+    of_idx_j = rng.integers(0, X_of_stands.shape[1], size=450)
+    ox = X_of_stands[of_idx_i, of_idx_j] + rng.normal(0, 0.8, size=450)
+    oy = Y_of_stands[of_idx_i, of_idx_j] + rng.normal(0, 0.8, size=450)
+    oz = Z_of_stands[of_idx_i, of_idx_j] + 0.6
+
+    # 內野看台抽樣觀眾
+    in_idx_i = rng.integers(0, X_in_stands.shape[0], size=450)
+    in_idx_j = rng.integers(0, X_in_stands.shape[1], size=450)
+    ix = X_in_stands[in_idx_i, in_idx_j] + rng.normal(0, 0.8, size=450)
+    iy = Y_in_stands[in_idx_i, in_idx_j] + rng.normal(0, 0.8, size=450)
+    iz = Z_in_stands[in_idx_i, in_idx_j] + 0.6
+
+    cx = np.concatenate([ox, ix])
+    cy = np.concatenate([oy, iy])
+    cz = np.concatenate([oz, iz])
+    colors = rng.choice(palette, size=len(cx))
+
+    fig.add_trace(go.Scatter3d(
+        x=cx, y=cy, z=cz + 0.5,
+        mode='markers', name='觀眾 (身體)', hoverinfo='skip',
+        marker=dict(size=3.2, color=colors, opacity=0.88)
+    ))
+    fig.add_trace(go.Scatter3d(
+        x=cx, y=cy, z=cz + 1.35,
+        mode='markers', name='觀眾 (頭部)', hoverinfo='skip',
+        marker=dict(size=2.0, color='#F1C27D', opacity=0.92)
+    ))
 
 fig.add_trace(go.Scatter3d(
     x=[wall_x[0], 0, wall_x[-1]], y=[wall_y[0], 0, wall_y[-1]], z=[0.1, 0.1, 0.1],
@@ -317,15 +353,15 @@ fig.add_trace(go.Scatter3d(
 
 fig.update_layout(
     scene=dict(
-        xaxis=dict(title='左右 (m)', range=[-135, 135], backgroundcolor="#D8F3DC", gridcolor="white"),
-        yaxis=dict(title='距離 (m)', range=[-55, 165], backgroundcolor="#D8F3DC", gridcolor="white"),
-        zaxis=dict(title='高度 (m)', range=[0, 55], backgroundcolor="#EDF6F9", gridcolor="white"),
+        xaxis=dict(title='左右 (m)', range=[-145, 145], backgroundcolor="#D8F3DC", gridcolor="white"),
+        yaxis=dict(title='距離 (m)', range=[-65, 170], backgroundcolor="#D8F3DC", gridcolor="white"),
+        zaxis=dict(title='高度 (m)', range=[0, 58], backgroundcolor="#EDF6F9", gridcolor="white"),
         aspectmode='manual',
         aspectratio=dict(x=1.35, y=1.25, z=0.45),
-        camera=dict(eye=dict(x=0, y=-1.55, z=0.75))
+        camera=dict(eye=dict(x=0, y=-1.6, z=0.8))
     ),
     margin=dict(l=0, r=0, b=0, t=20),
-    height=600
+    height=620
 )
 
 st.plotly_chart(fig, use_container_width=True)
@@ -339,7 +375,7 @@ if st.session_state.history:
         st.download_button(
             "📥 下載 CSV",
             df.to_csv(index=False).encode("utf-8-sig"),
-            "stadium_360_records.csv",
+            "stadium_crowd_records.csv",
             "text/csv"
         )
     with c2:
