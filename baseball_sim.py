@@ -123,7 +123,7 @@ def simulate_pitch(ptype, n_steps=14):
     return np.column_stack([x, y, z])
 
 
-def get_bat_segment(swing_progress, is_right=True, y_offset=0.0):
+def _safe_bat_segment(swing_progress, is_right=True, y_offset=0.0):
     pivot_x = -1.05 if is_right else 1.05
     pivot = np.array([pivot_x, y_offset, 1.05])
     ang = np.radians(-115.0 + 180.0 * swing_progress) if is_right else np.radians(-65.0 - 180.0 * swing_progress)
@@ -134,6 +134,10 @@ def get_bat_segment(swing_progress, is_right=True, y_offset=0.0):
         0.18 - 0.25 * np.sin(swing_progress * np.pi),
     ])
     return [pivot[0], tip[0]], [pivot[1], tip[1]], [pivot[2], tip[2]]
+
+
+def get_bat_segment(swing_progress, is_right=True, y_offset=0.0):
+    return _safe_bat_segment(swing_progress, is_right=is_right, y_offset=y_offset)
 
 
 def simulate_baseball(v0_kmh, la_deg, sa_deg, backspin_rpm, sidespin_rpm, alt_m, temp_deg, std):
@@ -437,7 +441,7 @@ def build_stadium_fig(
             marker=dict(size=8, color='#FFD166', symbol='diamond', line=dict(color='black', width=1))
         ))
 
-    init_bx, init_by, init_bz = get_bat_segment(0.0, is_right=is_right, y_offset=batter_y)
+    init_bx, init_by, init_bz = _safe_bat_segment(0.0, is_right=is_right, y_offset=batter_y)
     bat_idx = len(fig.data)
     fig.add_trace(go.Scatter3d(x=init_bx, y=init_by, z=init_bz, mode='lines', name='球棒', line=dict(color='#D4A373', width=9)))
     ball_idx = len(fig.data)
@@ -451,7 +455,7 @@ def build_stadium_fig(
         frames = []
         for i in range(len(pitch_traj)):
             swing_p = max(0.0, (i - len(pitch_traj) * 0.65) / (len(pitch_traj) * 0.35))
-            bx_s, by_s, bz_s = get_bat_segment(min(0.55, swing_p * 0.55), is_right=is_right, y_offset=batter_y)
+            bx_s, by_s, bz_s = _safe_bat_segment(min(0.55, swing_p * 0.55), is_right=is_right, y_offset=batter_y)
             frames.append(go.Frame(
                 name=f"p_{i}",
                 data=[
@@ -463,7 +467,7 @@ def build_stadium_fig(
             ))
         for i in range(len(hit_pts)):
             swing_p = min(1.0, 0.55 + (i / 5.0) * 0.45)
-            bx_s, by_s, bz_s = get_bat_segment(swing_p, is_right=is_right, y_offset=batter_y)
+            bx_s, by_s, bz_s = _safe_bat_segment(swing_p, is_right=is_right, y_offset=batter_y)
             frames.append(go.Frame(
                 name=f"h_{i}",
                 data=[
@@ -625,7 +629,7 @@ with tab_game:
         st.success(f"🎯 結算：{rec['結果']}｜初速 {rec['擊球初速(km/h)']} km/h｜仰角 {rec['仰角(°)']}°｜飛行 {rec['飛行距離(m)']} m｜最高 {rec['最高點(m)']} m")
         m1, m2, m3, m4 = st.columns(4)
         m1.metric("擊球初速", f"{rec['擊球初速(km/h)']} km/h")
-        m2.metric("仰角 / 噴射角", f"{rec['仰角(°)']}° / {rec['噴射角(°)']}%")
+        m2.metric("仰角 / 噴射角", f"{rec['仰角(°)']}° / {rec['噴射角(°)']}°")
         m3.metric("飛行距離", f"{rec['飛行距離(m)']} m")
         m4.metric("最高高度", f"{rec['最高點(m)']} m")
 
