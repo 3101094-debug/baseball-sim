@@ -23,7 +23,7 @@ components.html(
     height=0,
 )
 
-st.title("⚾ 棒球擊球 3D 物理模擬器 (自由視角＋防穿地底版)")
+st.title("⚾ 棒球擊球 3D 物理模擬器 (自由縮放＋防穿地底版)")
 
 STADIUMS = {
     "標準通用球場 (100m / 122m / 100m)": {
@@ -89,22 +89,14 @@ if "cam_reset_nonce" not in st.session_state:
     st.session_state.cam_reset_nonce = 0
 
 with st.sidebar:
-    st.header("🎥 視角與自由移動")
+    st.header("🎥 視角與縮放")
     camera_mode = st.selectbox("快速視角", list(CAMERA_PRESETS.keys()), index=0)
     preset = CAMERA_PRESETS[camera_mode]
 
-    # 用獨立的微調鍵值（每次 reset 遞增 key），避免與 st.session_state 直接賦值衝突
     rk = st.session_state.cam_reset_nonce
-    with st.expander("🕹️ 自由移動鏡頭微調", expanded=True):
-        dx = st.slider("微調左右 ΔX", -1.2, 1.2, 0.0, 0.05, key=f"dx_{rk}")
-        dy = st.slider("微調前後 ΔY", -1.2, 1.2, 0.0, 0.05, key=f"dy_{rk}")
-        dz = st.slider("微調高度 ΔZ（防地底）", -0.10, 1.5, 0.0, 0.05, key=f"dz_{rk}")
-        cam_zoom = st.slider("鏡頭縮放倍率", 0.5, 2.0, 1.0, 0.05, key=f"zoom_{rk}")
-        dcx = st.slider("微調目標 ΔCX", -0.5, 0.5, 0.0, 0.05, key=f"dcx_{rk}")
-        dcy = st.slider("微調目標 ΔCY", -0.5, 0.5, 0.0, 0.05, key=f"dcy_{rk}")
-        dcz = st.slider("微調目標 ΔCZ", -0.3, 0.4, 0.0, 0.05, key=f"dcz_{rk}")
+    cam_zoom = st.slider("縮放倍率（越大越近）", 0.4, 2.5, 1.0, 0.05, key=f"zoom_{rk}")
 
-    if st.button("🔄 救回鏡頭（重設微調）"):
+    if st.button("🔄 重設鏡頭"):
         st.session_state.cam_reset_nonce += 1
         st.rerun()
 
@@ -591,15 +583,10 @@ if enable_animation:
 else:
     updatemenus = []
 
-ex = preset["eye"][0] + dx
-ey = preset["eye"][1] + dy
-ez = max(0.05, preset["eye"][2] + dz)
-cx = preset["center"][0] + dcx
-cy = preset["center"][1] + dcy
-cz = preset["center"][2] + dcz
-
+ex, ey, ez = preset["eye"]
+cx, cy, cz = preset["center"]
 camera_dict = dict(
-    eye=dict(x=ex / cam_zoom, y=ey / cam_zoom, z=ez / cam_zoom),
+    eye=dict(x=ex / cam_zoom, y=ey / cam_zoom, z=max(0.05, ez) / cam_zoom),
     center=dict(x=cx, y=cy, z=cz),
     up=dict(x=0.0, y=0.0, z=1.0),
 )
@@ -621,11 +608,8 @@ fig.update_layout(
     height=540,
 )
 
-chart_key = (
-    f"stadium_3d_{camera_mode}_{rk}_{selected_stadium_name}_"
-    f"{dx:.2f}_{dy:.2f}_{dz:.2f}_{cam_zoom:.2f}_{dcx:.2f}_{dcy:.2f}_{dcz:.2f}"
-)
-st.plotly_chart(fig, use_container_width=True, key=chart_key, config={"scrollZoom": False, "displaylogo": False})
+chart_key = f"stadium_3d_{camera_mode}_{rk}_{selected_stadium_name}_{cam_zoom:.2f}"
+st.plotly_chart(fig, use_container_width=True, key=chart_key, config={"scrollZoom": True, "displaylogo": False})
 
 if st.session_state.history:
     st.subheader("📊 擊球測試紀錄表")
