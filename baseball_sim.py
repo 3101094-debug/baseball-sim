@@ -4,10 +4,8 @@ import pandas as pd
 import plotly.graph_objects as go
 
 st.set_page_config(page_title="棒球擊球 3D 物理模擬器", page_icon="⚾", layout="wide")
-
 st.title("⚾ 棒球擊球 3D 物理模擬器 (真實球場版)")
 
-# 內建真實球場資料庫 (距離單位：公尺, 牆高單位：公尺, 海拔單位：公尺)
 STADIUMS = {
     "標準通用球場 (100m / 122m / 100m)": {
         "lf": 100.0, "cf": 122.0, "rf": 100.0,
@@ -41,11 +39,9 @@ STADIUMS = {
     }
 }
 
-# 初始化歷史紀錄
 if "history" not in st.session_state:
     st.session_state.history = []
 
-# 左側控制面板
 with st.sidebar:
     st.header("🏟️ 0. 選擇比賽球場")
     selected_stadium_name = st.selectbox("選擇球場", list(STADIUMS.keys()))
@@ -65,44 +61,42 @@ with st.sidebar:
     altitude = st.slider("球場海拔 (公尺)", 0, 1650, stadium["alt"], 10)
     temp_c = st.slider("氣溫 (°C)", 5, 40, 25, 1)
 
-# 計算特定噴射角下的圍牆距離與高度 (線性插值模擬不對稱球場)
+    show_history_traj = st.checkbox("在 3D 圖疊加已儲存軌跡", value=True)
+
+
 def get_wall_info(angle_deg, std):
     ang = abs(angle_deg)
     if ang > 45:
         return 0.0, 0.0
-    ratio = (45.0 - ang) / 45.0  # 0 為邊線(45度), 1 為中外野(0度)
-    if angle_deg <= 0:  # 左外野
+    ratio = (45.0 - ang) / 45.0
+    if angle_deg <= 0:
         dist = std["lf"] + (std["cf"] - std["lf"]) * (ratio ** 1.3)
         height = std["lf_h"] + (std["cf_h"] - std["lf_h"]) * ratio
-    else:  # 右外野
+    else:
         dist = std["rf"] + (std["cf"] - std["rf"]) * (ratio ** 1.3)
         height = std["rf_h"] + (std["cf_h"] - std["rf_h"]) * ratio
     return dist, height
 
-# 物理軌跡計算函式
+
 def simulate_baseball(v0_kmh, la_deg, sa_deg, backspin_rpm, sidespin_rpm, alt_m, temp_deg, std):
     v0 = v0_kmh / 3.6
     la = np.radians(la_deg)
     sa = np.radians(sa_deg)
 
-    # 空氣密度計算 (考慮海拔與溫度)
     rho0 = 1.225
     rho = rho0 * np.exp(-alt_m / 8500.0) * (288.15 / (temp_deg + 273.15))
 
-    m = 0.145       # 棒球質量 (kg)
-    r = 0.0366      # 棒球半徑 (m)
+    m, r = 0.145, 0.0366
     area = np.pi * r**2
     g = 9.81
 
-    # 初始速度分量 (y: 朝向中外野, x: 左右方向, z: 垂直高度)
     vx = v0 * np.cos(la) * np.sin(sa)
     vy = v0 * np.cos(la) * np.cos(sa)
     vz = v0 * np.sin(la)
 
-    pos = np.array([0.0, 0.0, 1.0])  # 擊球高度 1 公尺
+    pos = np.array([0.0, 0.0, 1.0])
     vel = np.array([vx, vy, vz])
 
-    # 角速度轉換 (rad/s)
     wx = -(backspin_rpm * 2 * np.pi / 60.0) * np.cos(sa)
     wy = (backspin_rpm * 2 * np.pi / 60.0) * np.sin(sa)
     wz = -(sidespin_rpm * 2 * np.pi / 60.0)
@@ -115,13 +109,13 @@ def simulate_baseball(v0_kmh, la_deg, sa_deg, backspin_rpm, sidespin_rpm, alt_m,
     max_height = pos[2]
     hit_result = ""
     wall_hit_flag = False
+    crossed_wall_dist = None
 
     for _ in range(3000):
         speed = np.linalg.norm(vel)
         if speed < 0.5 and bounced:
             break
 
-        # 空氣阻力與馬格納斯力 (Magnus Effect)
         cd = 0.30
         drag_force = -0.5 * rho * area * cd * speed * vel
 
@@ -131,10 +125,10 @@ def simulate_baseball(v0_kmh, la_deg, sa_deg, backspin_rpm, sidespin_rpm, alt_m,
             cl = min(0.32, 1.5 * spin_factor)
             magnus_dir = np.cross(omega, vel)
             magnus_norm = np.linalg.norm(magnus_dir)
-            if magnus_norm > 0:
-                magnus_force = 0.5 * rho * area * cl * (speed**2) * (magnus_dir / magnus_norm)
-            else:
-                magnus_force = np.zeros(3)
+            magnus_force = (
+                0.5 * rho * area * cl * (speed**2) * (magnus_dir / magnus_norm)
+                if magnus_norm > 0 else np.zeros(3)
+            )
         else:
             magnus_force = np.zeros(3)
 
@@ -147,10 +141,9 @@ def simulate_baseball(v0_kmh, la_deg, sa_deg, backspin_rpm, sidespin_rpm, alt_m,
         if pos[2] > max_height:
             max_height = pos[2]
 
-        curr_dist = np.sqrt(pos[0]**2 + pos[1]**2)
-        curr_angle = np.degrees(np.arctan2(pos[0], pos[1])) if pos[1] > 0 else (90 if pos[0] > 0 else -90)
+        curr_dist = np.hypot(pos[0], pos[1])
+        curr_angle = np.degrees(np.arctan2(pos[0], pos[1])) if pos[1] > 0 else (90.0 if pos[0] > 0 else -90.0)
 
-        # 檢查圍牆判定
         if not wall_hit_flag and abs(curr_angle) <= 45.0:
             wall_d, wall_h = get_wall_info(curr_angle, std)
             if curr_dist >= wall_d:
@@ -158,16 +151,16 @@ def simulate_baseball(v0_kmh, la_deg, sa_deg, backspin_rpm, sidespin_rpm, alt_m,
                 if not bounced and pos[2] > wall_h:
                     hit_result = "全壘打 (HR) 🚀"
                     landing_pos = pos.copy()
+                    crossed_wall_dist = wall_d
                 elif not bounced and pos[2] <= wall_h:
-                    # 擊中全壘打牆反彈
                     vel[0] *= -0.35
                     vel[1] *= -0.35
                     vel[2] *= 0.5
-                    pos[0] = (wall_d - 0.2) * np.sin(np.radians(curr_angle))
-                    pos[1] = (wall_d - 0.2) * np.cos(np.radians(curr_angle))
+                    rad = np.radians(curr_angle)
+                    pos[0] = (wall_d - 0.2) * np.sin(rad)
+                    pos[1] = (wall_d - 0.2) * np.cos(rad)
                     hit_result = "擊中全壘打牆 💥"
 
-        # 落地判定
         if pos[2] <= 0:
             pos[2] = 0
             if not bounced:
@@ -182,29 +175,28 @@ def simulate_baseball(v0_kmh, la_deg, sa_deg, backspin_rpm, sidespin_rpm, alt_m,
             vel[1] *= 0.65
 
         trajectory.append(pos.copy())
-        if hit_result.startswith("全壘打") and curr_dist > wall_d + 15:
+        if crossed_wall_dist is not None and curr_dist > crossed_wall_dist + 15:
             break
 
     traj = np.array(trajectory)
     if landing_pos is None:
         landing_pos = traj[-1]
 
-    flight_dist = np.sqrt(landing_pos[0]**2 + landing_pos[1]**2)
-    final_dist = np.sqrt(traj[-1][0]**2 + traj[-1][1]**2)
+    flight_dist = np.hypot(landing_pos[0], landing_pos[1])
+    final_dist = np.hypot(traj[-1][0], traj[-1][1])
     return traj, landing_pos, flight_dist, final_dist, max_height, hit_result
+
 
 traj, landing_pos, flight_dist, final_dist, max_height, hit_result = simulate_baseball(
     exit_velo_kmh, launch_angle, spray_angle, backspin, sidespin, altitude, temp_c, stadium
 )
 
-# 頂部數據指標顯示 (調整比例避免文字被截斷)
 col1, col2, col3, col4 = st.columns([1.4, 1, 1, 1])
-col1.metric("擊球結果", hit_result)
+col1.metric("擊球結果", hit_result or "進行中")
 col2.metric("落點/過牆距離", f"{flight_dist:.1f} m")
 col3.metric("最終停留距離", f"{final_dist:.1f} m")
 col4.metric("最高高度", f"{max_height:.1f} m")
 
-# 儲存紀錄按鈕
 if st.button("💾 儲存這球數據到比較表"):
     st.session_state.history.append({
         "球場": selected_stadium_name.split(" ")[0],
@@ -213,44 +205,41 @@ if st.button("💾 儲存這球數據到比較表"):
         "仰角(°)": launch_angle,
         "噴射角(°)": spray_angle,
         "飛行距離(m)": round(flight_dist, 1),
-        "最高點(m)": round(max_height, 1)
+        "最高點(m)": round(max_height, 1),
+        "traj": traj.copy()
     })
 
-# 繪製 3D 球場與球體軌跡
 fig = go.Figure()
 
-# 1. 畫球體飛行軌跡
+if show_history_traj:
+    for idx, item in enumerate(st.session_state.history[-5:], start=1):
+        ht = item["traj"]
+        fig.add_trace(go.Scatter3d(
+            x=ht[:, 0], y=ht[:, 1], z=ht[:, 2],
+            mode='lines',
+            name=f'紀錄 #{idx} ({item["初速(km/h)"]}km/h)',
+            line=dict(width=2, dash='dot'),
+            opacity=0.55
+        ))
+
 fig.add_trace(go.Scatter3d(
     x=traj[:, 0], y=traj[:, 1], z=traj[:, 2],
-    mode='lines',
-    name='球體軌跡',
-    line=dict(color='#E63946', width=6)
+    mode='lines', name='目前球體軌跡', line=dict(color='#E63946', width=6)
 ))
-
-# 2. 標記落點
 fig.add_trace(go.Scatter3d(
     x=[landing_pos[0]], y=[landing_pos[1]], z=[landing_pos[2]],
-    mode='markers',
-    name='落點 / 過牆點',
+    mode='markers', name='落點 / 過牆點',
     marker=dict(size=7, color='#FFB703', symbol='diamond')
 ))
 
-# 3. 畫左右外野邊線 (90度扇形)
 lf_x = -stadium["lf"] * np.sin(np.radians(45))
 lf_y = stadium["lf"] * np.cos(np.radians(45))
 rf_x = stadium["rf"] * np.sin(np.radians(45))
 rf_y = stadium["rf"] * np.cos(np.radians(45))
 
-fig.add_trace(go.Scatter3d(
-    x=[0, lf_x], y=[0, lf_y], z=[0, 0],
-    mode='lines', name='左外野邊線', line=dict(color='gray', width=3)
-))
-fig.add_trace(go.Scatter3d(
-    x=[0, rf_x], y=[0, rf_y], z=[0, 0],
-    mode='lines', name='右外野邊線', line=dict(color='gray', width=3)
-))
+fig.add_trace(go.Scatter3d(x=[0, lf_x], y=[0, lf_y], z=[0, 0], mode='lines', name='左外野邊線', line=dict(color='gray', width=3)))
+fig.add_trace(go.Scatter3d(x=[0, rf_x], y=[0, rf_y], z=[0, 0], mode='lines', name='右外野邊線', line=dict(color='gray', width=3)))
 
-# 4. 畫動態不對稱全壘打牆 (頂端與底部)
 angles = np.linspace(-45, 45, 60)
 wall_x, wall_y, wall_z = [], [], []
 for a in angles:
@@ -259,23 +248,13 @@ for a in angles:
     wall_y.append(wd * np.cos(np.radians(a)))
     wall_z.append(wh)
 
-fig.add_trace(go.Scatter3d(
-    x=wall_x, y=wall_y, z=wall_z,
-    mode='lines', name='全壘打牆頂端', line=dict(color='#1D3557', width=5)
-))
-fig.add_trace(go.Scatter3d(
-    x=wall_x, y=wall_y, z=[0]*len(wall_x),
-    mode='lines', name='全壘打牆底部', line=dict(color='#457B9D', width=2, dash='dash')
-))
+fig.add_trace(go.Scatter3d(x=wall_x, y=wall_y, z=wall_z, mode='lines', name='全壘打牆頂端', line=dict(color='#1D3557', width=5)))
+fig.add_trace(go.Scatter3d(x=wall_x, y=wall_y, z=[0]*len(wall_x), mode='lines', name='全壘打牆底部', line=dict(color='#457B9D', width=2, dash='dash')))
 
-# 5. 畫內野壘包示意
 base_dist = 27.43
 bx = [0, base_dist*np.sin(np.radians(45)), 0, -base_dist*np.sin(np.radians(45)), 0]
 by = [0, base_dist*np.cos(np.radians(45)), base_dist*np.sqrt(2), base_dist*np.cos(np.radians(45)), 0]
-fig.add_trace(go.Scatter3d(
-    x=bx, y=by, z=[0]*5,
-    mode='lines', name='內野跑壘線', line=dict(color='#A8DADC', width=2)
-))
+fig.add_trace(go.Scatter3d(x=bx, y=by, z=[0]*5, mode='lines', name='內野跑壘線', line=dict(color='#A8DADC', width=2)))
 
 fig.update_layout(
     scene=dict(
@@ -292,11 +271,19 @@ fig.update_layout(
 
 st.plotly_chart(fig, use_container_width=True)
 
-# 顯示儲存的比較紀錄表
 if st.session_state.history:
     st.subheader("📊 擊球測試紀錄表")
-    df = pd.DataFrame(st.session_state.history)
+    df = pd.DataFrame([{k: v for k, v in row.items() if k != "traj"} for row in st.session_state.history])
     st.dataframe(df, use_container_width=True)
-    if st.button("🗑️ 清空紀錄"):
-        st.session_state.history = []
-        st.rerun()
+    c1, c2 = st.columns([1, 5])
+    with c1:
+        st.download_button(
+            "📥 下載 CSV",
+            df.to_csv(index=False).encode("utf-8-sig"),
+            "stadium_sim_records.csv",
+            "text/csv"
+        )
+    with c2:
+        if st.button("🗑️ 清空紀錄"):
+            st.session_state.history = []
+            st.rerun()
