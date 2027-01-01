@@ -4,7 +4,7 @@ import pandas as pd
 import plotly.graph_objects as go
 
 st.set_page_config(page_title="棒球擊球 3D 物理模擬器", page_icon="⚾", layout="wide")
-st.title("⚾ 棒球擊球 3D 物理模擬器 (立體球場實景版)")
+st.title("⚾ 棒球擊球 3D 物理模擬器 (360度立體球場版)")
 
 STADIUMS = {
     "標準通用球場 (100m / 122m / 100m)": {
@@ -55,9 +55,9 @@ with st.sidebar:
     st.info(stadium["desc"])
 
     st.header("🏏 1. 擊球初始條件")
-    exit_velo_kmh = st.slider("擊球初速 (km/h)", 80, 195, 165, 1)
-    launch_angle = st.slider("仰角 Launch Angle (°)", -15, 65, 28, 1)
-    spray_angle = st.slider("噴射角 Spray Angle (°) [負左/正右]", -55, 55, -20, 1)
+    exit_velo_kmh = st.slider("擊球初速 (km/h)", 80, 195, 168, 1)
+    launch_angle = st.slider("仰角 Launch Angle (°)", -15, 65, 29, 1)
+    spray_angle = st.slider("噴射角 Spray Angle (°) [負左/正右]", -55, 55, -18, 1)
 
     st.header("🌀 2. 球體自轉 (Spin)")
     backspin = st.slider("下旋/上旋 RPM [正下旋/負上旋]", -2500, 4000, 2200, 100)
@@ -113,7 +113,7 @@ def simulate_baseball(v0_kmh, la_deg, sa_deg, backspin_rpm, sidespin_rpm, alt_m,
     max_height = pos[2]
     hit_result = ""
     wall_hit_flag = False
-    crossed_wall_dist = None
+    wall_d = 100.0
 
     for _ in range(3000):
         speed = np.linalg.norm(vel)
@@ -155,7 +155,6 @@ def simulate_baseball(v0_kmh, la_deg, sa_deg, backspin_rpm, sidespin_rpm, alt_m,
                 if not bounced and pos[2] > wall_h:
                     hit_result = "全壘打 (HR) 🚀"
                     landing_pos = pos.copy()
-                    crossed_wall_dist = wall_d
                 elif not bounced and pos[2] <= wall_h:
                     vel[0] *= -0.35
                     vel[1] *= -0.35
@@ -179,7 +178,7 @@ def simulate_baseball(v0_kmh, la_deg, sa_deg, backspin_rpm, sidespin_rpm, alt_m,
             vel[1] *= 0.65
 
         trajectory.append(pos.copy())
-        if crossed_wall_dist is not None and curr_dist > crossed_wall_dist + 15:
+        if hit_result.startswith("全壘打") and curr_dist > wall_d + 22:
             break
 
     traj = np.array(trajectory)
@@ -222,6 +221,10 @@ for a in angles:
     wall_y.append(wd * np.cos(np.radians(a)))
     wall_z.append(wh)
 
+wall_x = np.array(wall_x)
+wall_y = np.array(wall_y)
+wall_z = np.array(wall_z)
+
 r_grid = np.linspace(0, 1, 15)
 a_grid = np.radians(angles)
 R, A = np.meshgrid(r_grid, a_grid)
@@ -255,14 +258,40 @@ Z_wall = np.vstack([np.zeros_like(wall_z), wall_z])
 fig.add_trace(go.Surface(
     x=X_wall, y=Y_wall, z=Z_wall,
     colorscale=[[0, stadium["wall_color"]], [1, stadium["wall_color"]]],
-    lighting=dict(ambient=0.85, diffuse=0.35),
-    showscale=False, name='全壘打圍牆', hoverinfo='skip', opacity=0.92
+    showscale=False, name='全壘打圍牆', hoverinfo='skip', opacity=0.95
 ))
 
-lf_x, lf_y = wall_x[0], wall_y[0]
-rf_x, rf_y = wall_x[-1], wall_y[-1]
+stand_depth = np.linspace(0, 25, 8)
+X_of_stands = np.outer(np.sin(a_grid), stand_depth) + wall_x[:, None]
+Y_of_stands = np.outer(np.cos(a_grid), stand_depth) + wall_y[:, None]
+Z_of_stands = wall_z[:, None] + (stand_depth[None, :] * 0.55)
+
+fig.add_trace(go.Surface(
+    x=X_of_stands, y=Y_of_stands, z=Z_of_stands,
+    colorscale=[[0, '#3A86FF'], [0.5, '#FF006E'], [1, '#8338EC']],
+    showscale=False, name='外野觀眾席', hoverinfo='skip', opacity=0.85
+))
+
+foul_angles_deg = np.linspace(45, 315, 60)
+foul_angles = np.radians(foul_angles_deg)
+norm_t = np.abs(np.linspace(-1, 1, 60))
+edge_ref = np.where(foul_angles_deg <= 180, stadium["rf"], stadium["lf"])
+base_edge_dist = 18.0 + (edge_ref - 18.0) * (norm_t ** 1.6)
+
+in_stand_depth = np.linspace(0, 26, 8)
+R_foul = base_edge_dist[:, None] + in_stand_depth[None, :]
+X_in_stands = R_foul * np.sin(foul_angles)[:, None]
+Y_in_stands = R_foul * np.cos(foul_angles)[:, None]
+Z_in_stands = 1.5 + (in_stand_depth[None, :] * 0.65)
+
+fig.add_trace(go.Surface(
+    x=X_in_stands, y=Y_in_stands, z=Z_in_stands,
+    colorscale=[[0, '#1D3557'], [0.5, '#E63946'], [1, '#457B9D']],
+    showscale=False, name='內野觀眾席', hoverinfo='skip', opacity=0.85
+))
+
 fig.add_trace(go.Scatter3d(
-    x=[lf_x, 0, rf_x], y=[lf_y, 0, rf_y], z=[0.1, 0.1, 0.1],
+    x=[wall_x[0], 0, wall_x[-1]], y=[wall_y[0], 0, wall_y[-1]], z=[0.1, 0.1, 0.1],
     mode='lines', name='界外邊線', line=dict(color='white', width=4)
 ))
 
@@ -278,10 +307,8 @@ fig.add_trace(go.Scatter3d(
 
 fig.add_trace(go.Scatter3d(
     x=traj[:, 0], y=traj[:, 1], z=traj[:, 2],
-    mode='lines', name='球體軌跡',
-    line=dict(color='#FF2A2A', width=7)
+    mode='lines', name='球體軌跡', line=dict(color='#FF2A2A', width=7)
 ))
-
 fig.add_trace(go.Scatter3d(
     x=[landing_pos[0]], y=[landing_pos[1]], z=[landing_pos[2] + 0.3],
     mode='markers', name='落點 / 過牆點',
@@ -290,15 +317,15 @@ fig.add_trace(go.Scatter3d(
 
 fig.update_layout(
     scene=dict(
-        xaxis=dict(title='左右 (m)', range=[-110, 110], backgroundcolor="#D8F3DC", gridcolor="white"),
-        yaxis=dict(title='距離 (m)', range=[-10, 145], backgroundcolor="#D8F3DC", gridcolor="white"),
-        zaxis=dict(title='高度 (m)', range=[0, 50], backgroundcolor="#EDF6F9", gridcolor="white"),
+        xaxis=dict(title='左右 (m)', range=[-135, 135], backgroundcolor="#D8F3DC", gridcolor="white"),
+        yaxis=dict(title='距離 (m)', range=[-55, 165], backgroundcolor="#D8F3DC", gridcolor="white"),
+        zaxis=dict(title='高度 (m)', range=[0, 55], backgroundcolor="#EDF6F9", gridcolor="white"),
         aspectmode='manual',
-        aspectratio=dict(x=1.4, y=1.1, z=0.45),
-        camera=dict(eye=dict(x=0, y=-1.3, z=0.6))
+        aspectratio=dict(x=1.35, y=1.25, z=0.45),
+        camera=dict(eye=dict(x=0, y=-1.55, z=0.75))
     ),
     margin=dict(l=0, r=0, b=0, t=20),
-    height=560
+    height=600
 )
 
 st.plotly_chart(fig, use_container_width=True)
@@ -312,7 +339,7 @@ if st.session_state.history:
         st.download_button(
             "📥 下載 CSV",
             df.to_csv(index=False).encode("utf-8-sig"),
-            "stadium_3d_records.csv",
+            "stadium_360_records.csv",
             "text/csv"
         )
     with c2:
