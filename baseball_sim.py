@@ -231,58 +231,165 @@ def simulate_baseball(v0_kmh, la_deg, sa_deg, backspin_rpm, sidespin_rpm, alt_m,
     return traj, landing_pos, flight_dist, final_dist, max_height, hit_result
 
 
-def add_detailed_players(fig, players, jersey_color, cap_color, group_name):
-    xs = np.array([p["x"] for p in players], dtype=float)
-    ys = np.array([p["y"] for p in players], dtype=float)
-    zs = np.array([p["z"] for p in players], dtype=float)
-    names = [p["name"] for p in players]
+def _box_mesh(cx, cy, cz, sx, sy, sz):
+    """建立軸對齊長方體的 Mesh3d 頂點與三角形索引（用於軀幹、帽簷、手套）"""
+    hx, hy, hz = sx / 2.0, sy / 2.0, sz / 2.0
+    vx = np.array([
+        cx - hx, cx + hx, cx + hx, cx - hx,
+        cx - hx, cx + hx, cx + hx, cx - hx,
+    ], dtype=float)
+    vy = np.array([
+        cy - hy, cy - hy, cy + hy, cy + hy,
+        cy - hy, cy - hy, cy + hy, cy + hy,
+    ], dtype=float)
+    vz = np.array([
+        cz - hz, cz - hz, cz - hz, cz - hz,
+        cz + hz, cz + hz, cz + hz, cz + hz,
+    ], dtype=float)
+    i = [0, 0, 4, 4, 0, 1, 2, 3, 0, 4, 1, 5]
+    j = [1, 2, 5, 6, 4, 5, 6, 7, 3, 7, 2, 6]
+    k = [2, 3, 6, 7, 5, 1, 7, 4, 7, 3, 6, 2]
+    return vx, vy, vz, i, j, k
 
-    leg_x = np.concatenate([xs - 0.22, xs + 0.22])
-    leg_y = np.concatenate([ys, ys])
-    leg_z = np.concatenate([zs + 0.45, zs + 0.45])
-    fig.add_trace(go.Scatter3d(
-        x=leg_x, y=leg_y, z=leg_z,
-        mode='markers', name=f'{group_name} (腿)', showlegend=False, hoverinfo='skip',
-        marker=dict(size=4.2, color='#334155', opacity=0.95)
-    ))
 
-    fig.add_trace(go.Scatter3d(
-        x=xs, y=ys, z=zs + 1.15,
-        mode='markers', name=group_name,
-        text=names, hovertemplate='%{text}<extra></extra>',
-        marker=dict(size=7.5, color=jersey_color, opacity=0.98)
-    ))
+def add_detailed_players(
+    fig, players, jersey_color, cap_color, group_name,
+    facing_y=1.0, glove_color="#78350F", show_labels=True
+):
+    """立體分段人形：雙腿＋球襪、球衣軀幹（Mesh3d）、手臂與手套、頭部、球帽與帽簷"""
+    none_x, none_y, none_z = [], [], []
+    leg_x, leg_y, leg_z = [], [], []
+    arm_x, arm_y, arm_z = [], [], []
+    glove_x, glove_y, glove_z = [], [], []
+    torso_vx, torso_vy, torso_vz, torso_i, torso_j, torso_k = [], [], [], [], [], []
+    brim_vx, brim_vy, brim_vz, brim_i, brim_j, brim_k = [], [], [], [], [], []
+    v_offset = 0
+    b_offset = 0
 
-    sh_x = np.concatenate([xs - 0.48, xs + 0.48])
-    sh_y = np.concatenate([ys, ys])
-    sh_z = np.concatenate([zs + 1.55, zs + 1.55])
-    fig.add_trace(go.Scatter3d(
-        x=sh_x, y=sh_y, z=sh_z,
-        mode='markers', name=f'{group_name} (肩)', showlegend=False, hoverinfo='skip',
-        marker=dict(size=4.5, color=jersey_color, opacity=0.95)
-    ))
+    head_x, head_y, head_z = [], [], []
+    cap_x, cap_y, cap_z = [], [], []
+    label_x, label_y, label_z, label_txt = [], [], [], []
 
-    fig.add_trace(go.Scatter3d(
-        x=xs, y=ys, z=zs + 2.02,
-        mode='markers', name=f'{group_name} (頭)', showlegend=False, hoverinfo='skip',
-        marker=dict(size=4.6, color='#F1C27D', opacity=0.99)
-    ))
+    dir_sign = 1.0 if facing_y >= 0 else -1.0
 
-    fig.add_trace(go.Scatter3d(
-        x=xs, y=ys, z=zs + 2.38,
-        mode='markers+text', name=f'{group_name} (帽)', showlegend=False,
-        text=names, textposition='top center',
-        textfont=dict(size=10, color='#0F172A'),
-        hovertemplate='%{text}<extra></extra>',
-        marker=dict(size=4.8, color=cap_color, opacity=1.0)
-    ))
+    for p in players:
+        x, y, z = float(p["x"]), float(p["y"]), float(p["z"])
+        name = p["name"]
+
+        # 左/右腿（髖到踝）
+        for side in (-0.22, 0.22):
+            leg_x.extend([x + side, x + side, None])
+            leg_y.extend([y, y + 0.08 * dir_sign, None])
+            leg_z.extend([z + 0.92, z + 0.05, None])
+
+        # 軀幹（立體方塊，比例更接近球衣）
+        bx, by, bz, bi, bj, bk = _box_mesh(x, y, z + 1.25, 0.72, 0.40, 0.74)
+        torso_vx.extend(bx); torso_vy.extend(by); torso_vz.extend(bz)
+        torso_i.extend([v + v_offset for v in bi])
+        torso_j.extend([v + v_offset for v in bj])
+        torso_k.extend([v + v_offset for v in bk])
+        v_offset += 8
+
+        # 雙臂（投球/守備微張）
+        arm_x.extend([x - 0.36, x - 0.62, x - 0.52, None])
+        arm_y.extend([y + 0.05 * dir_sign, y + 0.32 * dir_sign, y + 0.48 * dir_sign, None])
+        arm_z.extend([z + 1.54, z + 1.22, z + 1.18, None])
+
+        arm_x.extend([x + 0.36, x + 0.58, x + 0.45, None])
+        arm_y.extend([y + 0.05 * dir_sign, y + 0.22 * dir_sign, y + 0.30 * dir_sign, None])
+        arm_z.extend([z + 1.54, z + 1.28, z + 1.20, None])
+
+        # 守備手套（投手/野手）
+        if group_name != "打擊者":
+            glove_x.append(x - 0.52)
+            glove_y.append(y + 0.48 * dir_sign)
+            glove_z.append(z + 1.18)
+
+        # 頭部
+        head_x.append(x)
+        head_y.append(y)
+        head_z.append(z + 1.86)
+
+        # 球帽穹頂 + 帽簷（前伸）
+        cap_x.append(x)
+        cap_y.append(y)
+        cap_z.append(z + 2.04)
+
+        brim_y_center = y + 0.28 * dir_sign
+        rx, ry, rz, ri, rj, rk = _box_mesh(x, brim_y_center, z + 1.98, 0.44, 0.30, 0.07)
+        brim_vx.extend(rx); brim_vy.extend(ry); brim_vz.extend(rz)
+        brim_i.extend([v + b_offset for v in ri])
+        brim_j.extend([v + b_offset for v in rj])
+        brim_k.extend([v + b_offset for v in rk])
+        b_offset += 8
+
+        if show_labels:
+            label_x.append(x)
+            label_y.append(y)
+            label_z.append(z + 2.38)
+            label_txt.append(name)
+
+    if leg_x:
+        fig.add_trace(go.Scatter3d(
+            x=leg_x, y=leg_y, z=leg_z,
+            mode='lines', name=f'{group_name} (腿)', showlegend=False, hoverinfo='skip',
+            line=dict(color='#1E293B', width=7)
+        ))
+    if arm_x:
+        fig.add_trace(go.Scatter3d(
+            x=arm_x, y=arm_y, z=arm_z,
+            mode='lines', name=f'{group_name} (臂)', showlegend=False, hoverinfo='skip',
+            line=dict(color=jersey_color, width=5)
+        ))
+    if torso_vx:
+        fig.add_trace(go.Mesh3d(
+            x=torso_vx, y=torso_vy, z=torso_vz,
+            i=torso_i, j=torso_j, k=torso_k,
+            color=jersey_color, opacity=0.98,
+            name=group_name, hoverinfo='skip', showlegend=False,
+            flatshading=True
+        ))
+    if brim_vx:
+        fig.add_trace(go.Mesh3d(
+            x=brim_vx, y=brim_vy, z=brim_vz,
+            i=brim_i, j=brim_j, k=brim_k,
+            color=cap_color, opacity=1.0,
+            name=f'{group_name} (帽簷)', hoverinfo='skip', showlegend=False,
+            flatshading=True
+        ))
+    if glove_x:
+        fig.add_trace(go.Scatter3d(
+            x=glove_x, y=glove_y, z=glove_z,
+            mode='markers', name=f'{group_name} (手套)', showlegend=False, hoverinfo='skip',
+            marker=dict(size=5.5, color=glove_color, symbol='diamond', opacity=0.98)
+        ))
+    if head_x:
+        fig.add_trace(go.Scatter3d(
+            x=head_x, y=head_y, z=head_z,
+            mode='markers', name=group_name,
+            text=[p["name"] for p in players], hovertemplate='%{text}<extra></extra>',
+            marker=dict(size=7.0, color='#F1C27D', opacity=0.99)
+        ))
+    if cap_x:
+        fig.add_trace(go.Scatter3d(
+            x=cap_x, y=cap_y, z=cap_z,
+            mode='markers', name=f'{group_name} (帽)', showlegend=False, hoverinfo='skip',
+            marker=dict(size=7.4, color=cap_color, opacity=1.0)
+        ))
+    if show_labels and label_txt:
+        fig.add_trace(go.Scatter3d(
+            x=label_x, y=label_y, z=label_z,
+            mode='text', name=f'{group_name} (名)', showlegend=False, hoverinfo='skip',
+            text=label_txt, textfont=dict(size=10, color='#0F172A')
+        ))
 
 
 def build_stadium_fig(
     stadium, camera_mode, cam_zoom, rk,
     show_players, show_crowd, show_ground_shield, show_legend,
     pitch_traj, traj, landing_pos,
-    enable_animation=True, is_right_batter=True, batter_y=0.0, chart_prefix="sim"
+    enable_animation=True, is_right_batter=True, batter_y=0.0, chart_prefix="sim",
+    show_player_labels=True
 ):
     def bat_line(swing_progress):
         pivot_x = -1.05 if is_right_batter else 1.05
@@ -392,23 +499,36 @@ def build_stadium_fig(
 
     if show_players:
         bx_pos = -1.2 if is_right_batter else 1.2
-        add_detailed_players(fig, [{"name": "打擊者", "x": bx_pos, "y": batter_y, "z": 0.1}], "#DC2626", "#991B1B", "打擊者")
-        add_detailed_players(fig, [
-            {"name": "投手 (P)", "x": 0.0, "y": 18.44, "z": 0.25},
-            {"name": "捕手 (C)", "x": 0.0, "y": -2.2, "z": 0.1},
-        ], "#1E3A8A", "#0F172A", "投捕")
-        add_detailed_players(fig, [
-            {"name": "一壘手 (1B)", "x": 20.5, "y": 23.0, "z": 0.1},
-            {"name": "二壘手 (2B)", "x": 11.5, "y": 36.0, "z": 0.1},
-            {"name": "游擊手 (SS)", "x": -11.5, "y": 36.0, "z": 0.1},
-            {"name": "三壘手 (3B)", "x": -20.5, "y": 23.0, "z": 0.1},
-        ], "#0284C7", "#0C4A6E", "內野手")
+        add_detailed_players(
+            fig, [{"name": "打擊者", "x": bx_pos, "y": batter_y, "z": 0.1}],
+            "#DC2626", "#991B1B", "打擊者", facing_y=1.0, show_labels=show_player_labels
+        )
+        add_detailed_players(
+            fig, [{"name": "投手 (P)", "x": 0.0, "y": 18.44, "z": 0.25}],
+            "#1E3A8A", "#0F172A", "投手", facing_y=-1.0, show_labels=show_player_labels
+        )
+        add_detailed_players(
+            fig, [{"name": "捕手 (C)", "x": 0.0, "y": -2.2, "z": 0.1}],
+            "#1D4ED8", "#0F172A", "捕手", facing_y=1.0, show_labels=show_player_labels
+        )
+        add_detailed_players(
+            fig, [
+                {"name": "一壘手 (1B)", "x": 20.5, "y": 23.0, "z": 0.1},
+                {"name": "二壘手 (2B)", "x": 11.5, "y": 36.0, "z": 0.1},
+                {"name": "游擊手 (SS)", "x": -11.5, "y": 36.0, "z": 0.1},
+                {"name": "三壘手 (3B)", "x": -20.5, "y": 23.0, "z": 0.1},
+            ],
+            "#0284C7", "#0C4A6E", "內野手", facing_y=-1.0, show_labels=show_player_labels
+        )
         lf_d, cf_d, rf_d = stadium["lf"] * 0.78, stadium["cf"] * 0.80, stadium["rf"] * 0.78
-        add_detailed_players(fig, [
-            {"name": "左外野手 (LF)", "x": -lf_d * np.sin(np.radians(28)), "y": lf_d * np.cos(np.radians(28)), "z": 0.1},
-            {"name": "中外野手 (CF)", "x": 0.0, "y": cf_d, "z": 0.1},
-            {"name": "右外野手 (RF)", "x": rf_d * np.sin(np.radians(28)), "y": rf_d * np.cos(np.radians(28)), "z": 0.1},
-        ], "#0D9488", "#134E4A", "外野手")
+        add_detailed_players(
+            fig, [
+                {"name": "左外野手 (LF)", "x": -lf_d * np.sin(np.radians(28)), "y": lf_d * np.cos(np.radians(28)), "z": 0.1},
+                {"name": "中外野手 (CF)", "x": 0.0, "y": cf_d, "z": 0.1},
+                {"name": "右外野手 (RF)", "x": rf_d * np.sin(np.radians(28)), "y": rf_d * np.cos(np.radians(28)), "z": 0.1},
+            ],
+            "#0D9488", "#134E4A", "外野手", facing_y=-1.0, show_labels=show_player_labels
+        )
 
     fig.add_trace(go.Scatter3d(
         x=[wall_x[0], 0, wall_x[-1]], y=[wall_y[0], 0, wall_y[-1]], z=[0.1, 0.1, 0.1],
@@ -508,7 +628,7 @@ def build_stadium_fig(
         height=540,
     )
 
-    chart_key = f"{chart_prefix}_{camera_mode}_{rk}_{stadium['lf']}_{cam_zoom:.2f}_{is_right_batter}_{batter_y:.1f}"
+    chart_key = f"{chart_prefix}_{camera_mode}_{rk}_{stadium['lf']}_{cam_zoom:.2f}_{is_right_batter}_{batter_y:.1f}_{show_player_labels}"
     st.plotly_chart(fig, use_container_width=True, key=chart_key, config={"scrollZoom": True, "displaylogo": False})
 
 
@@ -539,6 +659,7 @@ with tab_sim:
 
         st.header("👁️ 顯示設定")
         show_players = st.checkbox("顯示精緻球員", value=True, key="sim_players")
+        show_player_labels = st.checkbox("顯示球員名稱標籤", value=True, key="sim_labels")
         show_crowd = st.checkbox("顯示看台觀眾", value=True, key="sim_crowd")
         show_ground_shield = st.checkbox("實心防地底遮罩", value=True, key="sim_shield")
         show_legend = st.checkbox("顯示圖例", value=False, key="sim_legend")
@@ -570,7 +691,8 @@ with tab_sim:
         stadium, camera_mode, cam_zoom, st.session_state.cam_reset_nonce,
         show_players, show_crowd, show_ground_shield, show_legend,
         pitch_traj, traj, landing_pos, enable_animation=enable_animation,
-        is_right_batter=True, batter_y=0.0, chart_prefix="sim"
+        is_right_batter=True, batter_y=0.0, chart_prefix="sim",
+        show_player_labels=show_player_labels
     )
 
     if st.session_state.history:
@@ -633,7 +755,8 @@ with tab_game:
             STADIUMS[game_std_name], game_cam, game_zoom, st.session_state.cam_reset_nonce,
             True, True, True, False,
             p_traj, h_traj, l_pos, enable_animation=True,
-            is_right_batter=(game_side == "右打"), batter_y=0.0, chart_prefix="game"
+            is_right_batter=(game_side == "右打"), batter_y=0.0, chart_prefix="game",
+            show_player_labels=True
         )
     else:
         st.info("按上方「⚡ 投出並揮棒！」開始打擊，擊球後會顯示完整數值與 3D 軌跡。")
