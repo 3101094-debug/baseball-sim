@@ -1,13 +1,12 @@
 import streamlit as st
 import streamlit.components.v1 as components
 
-st.set_page_config(page_title="第一人稱捕手配球 3D", page_icon="🧤", layout="wide")
+st.set_page_config(page_title="MLB 轉播風捕手配球 3D", page_icon="⚾", layout="wide")
 
-# 把頂部留白縮小，讓遊戲畫面盡量滿版
 st.markdown(
     """
     <style>
-        .block-container { padding-top: 0.5rem; padding-bottom: 0.5rem; padding-left: 0.5rem; padding-right: 0.5rem; max-width: 100%; }
+        .block-container { padding: 0.35rem !important; max-width: 100% !important; }
         header[data-testid="stHeader"] { display: none; }
     </style>
     """,
@@ -23,177 +22,205 @@ GAME_HTML = r"""<!DOCTYPE html>
     * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; user-select: none; }
     html, body {
       margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden;
-      background: #4fa3e3;
+      background: #0b1320;
       font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "Noto Sans TC", sans-serif;
-      color: #fff;
+      color: #f8fafc;
     }
     #canvas-wrap { position: fixed; inset: 0; }
 
-    /* 頂部狀態列 */
-    .hud-top {
-      position: fixed; top: 10px; left: 10px; right: 10px;
-      display: flex; justify-content: space-between; align-items: center;
-      pointer-events: none; z-index: 20; gap: 8px;
-    }
-    .panel {
-      background: rgba(15, 23, 42, 0.72);
-      backdrop-filter: blur(6px);
-      border: 1px solid rgba(255,255,255,0.22);
-      border-radius: 12px;
-      padding: 6px 12px;
-      display: flex; gap: 12px; font-size: 12px; font-weight: 700;
-      pointer-events: auto;
-    }
-    .panel strong { display: block; font-size: 16px; color: #fde047; line-height: 1.1; }
-    .msg-banner {
-      position: fixed; top: 62px; left: 50%; transform: translateX(-50%);
-      background: rgba(15, 23, 42, 0.82);
-      border: 1px solid rgba(250, 204, 21, 0.65);
-      border-radius: 999px;
-      padding: 6px 16px;
-      font-size: 13px; font-weight: 800; color: #fef08a;
-      white-space: nowrap; z-index: 20;
-    }
-
-    /* 懸浮在好球帶中央的透明九宮格 */
-    .zone-grid {
+    /* 好球帶白框（可拖曳或點選落點） */
+    #strike-zone {
       position: fixed;
-      left: 47%;
-      top: 47%;
+      left: 50%; top: 47%;
       transform: translate(-50%, -50%);
-      width: min(210px, 46vw);
-      height: min(210px, 46vw);
-      display: grid;
-      grid-template-columns: repeat(3, 1fr);
-      grid-template-rows: repeat(3, 1fr);
-      gap: 3px;
-      border: 2.5px solid rgba(255, 255, 255, 0.85);
-      border-radius: 8px;
-      padding: 3px;
-      background: rgba(255, 255, 255, 0.04);
-      box-shadow: 0 0 18px rgba(0,0,0,0.25);
-      z-index: 15;
+      width: min(158px, 34vw);
+      height: min(198px, 42vw);
+      border: 2px solid rgba(255,255,255,0.88);
+      border-radius: 3px;
+      box-shadow: 0 0 0 1px rgba(15,23,42,0.5), inset 0 0 0 1px rgba(255,255,255,0.18);
+      z-index: 14;
+      cursor: crosshair;
+      background: rgba(255,255,255,0.03);
     }
-    .zone-cell {
-      border: 1px dashed rgba(255,255,255,0.55);
-      border-radius: 5px;
-      background: rgba(15, 23, 42, 0.14);
-      color: rgba(255,255,255,0.92);
-      font-size: 11px;
-      font-weight: 700;
+    #strike-zone::before, #strike-zone::after {
+      content: ""; position: absolute; background: rgba(255,255,255,0.22); pointer-events: none;
+    }
+    #strike-zone::before { left: 33.33%; right: 33.33%; top: 0; bottom: 0; border-left: 1px dashed rgba(255,255,255,0.25); border-right: 1px dashed rgba(255,255,255,0.25); }
+    #strike-zone::after { top: 33.33%; bottom: 33.33%; left: 0; right: 0; border-top: 1px dashed rgba(255,255,255,0.25); border-bottom: 1px dashed rgba(255,255,255,0.25); }
+
+    /* 手套目標點（在好球帶內外都可擺） */
+    #target-mitt {
+      position: fixed;
+      width: 44px; height: 44px;
+      margin-left: -22px; margin-top: -22px;
+      border-radius: 50%;
+      border: 2.5px solid #fde047;
+      background: radial-gradient(circle, rgba(180,83,9,0.88) 38%, rgba(124,45,18,0.95) 72%, rgba(250,204,21,0.35) 100%);
+      box-shadow: 0 0 14px rgba(250,204,21,0.55);
+      pointer-events: none;
+      z-index: 16;
+      transition: left 0.08s ease-out, top 0.08s ease-out, transform 0.14s ease-out;
+    }
+    #target-mitt.pop { transform: scale(1.22); }
+
+    /* 球種轉盤（仿參考圖 2 圍繞好球帶右側分佈） */
+    #pitch-wheel {
+      position: fixed;
+      left: calc(50% + min(115px, 24vw));
+      top: 47%;
+      transform: translateY(-50%);
+      display: grid;
+      grid-template-columns: repeat(2, auto);
+      gap: 7px;
+      z-index: 18;
+    }
+    .p-node {
+      background: rgba(15, 23, 42, 0.82);
+      border: 1.5px solid rgba(255,255,255,0.38);
+      border-radius: 999px;
+      padding: 5px 9px;
       cursor: pointer;
-      display: flex; align-items: center; justify-content: center;
+      text-align: left;
+      min-width: 74px;
       transition: all 0.12s;
     }
-    .zone-cell.selected {
-      background: rgba(34, 197, 94, 0.42);
-      border: 2px solid #4ade80;
-      box-shadow: inset 0 0 10px rgba(74, 222, 128, 0.7);
+    .p-node.active {
+      background: rgba(2, 132, 199, 0.92);
+      border-color: #7dd3fc;
+      box-shadow: 0 0 12px rgba(56,189,248,0.65);
+      transform: scale(1.05);
     }
+    .p-node .code { font-size: 12px; font-weight: 900; color: #fde047; }
+    .p-node .spd { font-size: 10px; color: #e2e8f0; display: block; line-height: 1.1; }
 
-    /* 第一人稱前景：大大的橘紅色捕手手套 */
-    #catcher-mitt {
+    /* 右上角鑽石型壘包小地圖 */
+    #diamond-map {
       position: fixed;
-      width: min(175px, 38vw);
-      height: min(160px, 35vw);
-      left: 34%;
-      top: 66%;
-      transform: translate(-50%, -50%) rotate(-8deg);
-      pointer-events: none;
-      z-index: 18;
-      transition: left 0.18s ease-out, top 0.18s ease-out, transform 0.12s ease-out;
-      filter: drop-shadow(0 12px 18px rgba(0,0,0,0.45));
+      top: 14px; right: 16px;
+      width: 96px; height: 96px;
+      background: rgba(15, 23, 42, 0.72);
+      border: 1px solid rgba(255,255,255,0.22);
+      border-radius: 12px;
+      z-index: 20;
     }
-    #catcher-mitt.catch-pop {
-      transform: translate(-50%, -50%) rotate(-2deg) scale(1.12);
+    .diamond-rot {
+      position: absolute; left: 50%; top: 54%;
+      width: 50px; height: 50px;
+      transform: translate(-50%, -50%) rotate(45deg);
+      border: 2px solid rgba(255,255,255,0.65);
+      background: rgba(34, 197, 94, 0.25);
     }
+    .base {
+      position: absolute; width: 11px; height: 11px;
+      background: #475569; border: 1.5px solid #fff;
+    }
+    .base.on { background: #fde047; box-shadow: 0 0 8px #fde047; }
+    .b-2 { top: -6px; left: -6px; }
+    .b-1 { top: -6px; right: -6px; }
+    .b-3 { bottom: -6px; left: -6px; }
+    .b-h { bottom: -6px; right: -6px; background: #fff; }
 
-    /* 底部操作列 */
-    .controls {
-      position: fixed; left: 10px; right: 10px; bottom: 10px;
-      background: rgba(15, 23, 42, 0.84);
-      backdrop-filter: blur(8px);
-      border: 1px solid rgba(255,255,255,0.18);
-      border-radius: 14px;
-      padding: 8px;
-      display: flex; flex-direction: column; gap: 6px;
+    /* 左上精簡控制列 */
+    #top-controls {
+      position: fixed; top: 14px; left: 14px;
+      display: flex; gap: 6px; flex-wrap: wrap; z-index: 20;
+    }
+    .mini-btn {
+      background: rgba(15,23,42,0.78);
+      border: 1px solid rgba(255,255,255,0.25);
+      color: #fff; border-radius: 8px; padding: 6px 10px;
+      font-size: 12px; font-weight: 700; cursor: pointer;
+    }
+    .mini-btn.go { background: #dc2626; border-color: #fca5a5; }
+
+    /* 右下角轉播計分條 */
+    #scoreboard {
+      position: fixed; right: 14px; bottom: 42px;
+      width: 248px;
+      background: rgba(15, 23, 42, 0.9);
+      border: 1px solid rgba(255,255,255,0.22);
+      border-radius: 8px;
+      overflow: hidden;
+      font-size: 11px;
+      z-index: 22;
+    }
+    .sb-row {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 4px 8px; border-bottom: 1px solid rgba(255,255,255,0.1);
+    }
+    .sb-row.bat { background: rgba(220, 38, 38, 0.35); font-weight: 800; }
+    .sb-row.pit { background: rgba(37, 99, 235, 0.32); }
+    .sb-team {
+      display: flex; justify-content: space-between; align-items: center;
+      padding: 5px 8px; font-weight: 800; font-size: 12px;
+    }
+    .dots { display: flex; gap: 4px; }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #334155; border: 1px solid #94a3b8; }
+    .dot.on { background: #ef4444; border-color: #fca5a5; }
+
+    /* 底部轉播字幕列 */
+    #cc-bar {
+      position: fixed; left: 0; right: 0; bottom: 0;
+      height: 34px;
+      background: rgba(0, 0, 0, 0.88);
+      display: flex; align-items: center; justify-content: center;
+      padding: 0 14px;
+      font-size: 13px; font-weight: 700; color: #fef08a;
+      letter-spacing: 0.3px;
       z-index: 25;
-    }
-    .row-4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: 5px; }
-    .row-3 { display: grid; grid-template-columns: 1fr 1.8fr 1fr; gap: 6px; }
-    button.ctrl {
-      border: 1px solid rgba(255,255,255,0.2);
-      border-radius: 9px;
-      padding: 8px 4px;
-      background: rgba(51, 65, 85, 0.92);
-      color: #fff; font-size: 12px; font-weight: 700;
-      cursor: pointer;
-    }
-    button.ctrl.active { background: #0284c7; border-color: #7dd3fc; }
-    button.throw-btn {
-      background: #ea580c; border-color: #fdba74;
-      font-size: 15px; padding: 10px 6px;
     }
   </style>
 </head>
 <body>
   <div id="canvas-wrap"></div>
 
-  <div class="hud-top">
-    <div class="panel">
-      <span>球數<strong id="hud-count">0-0</strong></span>
-      <span>出局<strong id="hud-out">0</strong></span>
-      <span>失分<strong id="hud-runs">0</strong></span>
-      <span>壓制率<strong id="hud-rate">0%</strong></span>
-    </div>
-    <div class="panel">
-      <button class="ctrl" onclick="toggleSide()" id="btn-side">右打</button>
-      <button class="ctrl" onclick="resetGame()">重開</button>
+  <div id="top-controls">
+    <button class="mini-btn go" onclick="throwPitch()">⚾ 投球 (Space)</button>
+    <button class="mini-btn" onclick="toggleSide()" id="btn-side">打者: R</button>
+    <button class="mini-btn" onclick="resetHalf()">重開半局</button>
+  </div>
+
+  <!-- 鑽石型壘包小地圖 -->
+  <div id="diamond-map">
+    <div class="diamond-rot">
+      <div class="base b-2" id="base-2"></div>
+      <div class="base b-1" id="base-1"></div>
+      <div class="base b-3" id="base-3"></div>
+      <div class="base b-h"></div>
     </div>
   </div>
 
-  <div class="msg-banner" id="msg">點九宮格擺手套 → 選球種 → 暗號投出</div>
+  <!-- 好球帶框線（點／拖曳決定手套暗號位置） -->
+  <div id="strike-zone"></div>
+  <div id="target-mitt"></div>
 
-  <!-- 九宮格直接浮在畫面中央好球帶 -->
-  <div class="zone-grid" id="zone-grid"></div>
+  <!-- 轉播風球種暗號選單 -->
+  <div id="pitch-wheel">
+    <button class="p-node active" data-p="4s" onclick="pickPitch('4s')"><span class="code">4SFB</span><span class="spd">95-98 mph</span></button>
+    <button class="p-node" data-p="sl" onclick="pickPitch('sl')"><span class="code">SL</span><span class="spd">85-88 mph</span></button>
+    <button class="p-node" data-p="cb" onclick="pickPitch('cb')"><span class="code">CB</span><span class="spd">76-80 mph</span></button>
+    <button class="p-node" data-p="ch" onclick="pickPitch('ch')"><span class="code">CH</span><span class="spd">82-86 mph</span></button>
+  </div>
 
-  <!-- 第一人稱橘紅色捕手手套（SVG 立體皮革縫線） -->
-  <svg id="catcher-mitt" viewBox="0 0 220 200">
-    <defs>
-      <radialGradient id="leather" cx="45%" cy="40%" r="65%">
-        <stop offset="0%" stop-color="#f07c3c"/>
-        <stop offset="65%" stop-color="#c9511a"/>
-        <stop offset="100%" stop-color="#7c2d12"/>
-      </radialGradient>
-    </defs>
-    <!-- 外框手套掌型 -->
-    <path d="M35,165 C15,130 18,75 48,42 C72,18 118,12 152,28 C186,44 202,88 192,130 C184,162 152,188 106,190 C70,191 48,182 35,165 Z"
-          fill="url(#leather)" stroke="#5b1e08" stroke-width="5"/>
-    <!-- 內圈捕球袋凹陷 -->
-    <ellipse cx="105" cy="105" rx="46" ry="42" fill="#8c3110" opacity="0.55"/>
-    <ellipse cx="108" cy="102" rx="34" ry="30" fill="#6b2209" opacity="0.45"/>
-    <!-- 皮革縫線 -->
-    <path d="M44,82 C62,48 110,32 152,48" fill="none" stroke="#f59e0b" stroke-width="3" stroke-dasharray="6,6"/>
-    <path d="M168,68 C178,100 172,136 146,162" fill="none" stroke="#451a03" stroke-width="3.5" stroke-dasharray="5,5"/>
-    <path d="M62,146 C92,162 132,160 156,138" fill="none" stroke="#f59e0b" stroke-width="2.5" stroke-dasharray="4,5"/>
-    <!-- 手腕護套 -->
-    <rect x="30" y="160" width="90" height="28" rx="10" transform="rotate(-12 75 174)" fill="#111827" stroke="#374151" stroke-width="2"/>
-    <text x="76" y="179" font-size="12" font-weight="900" fill="#fde047" text-anchor="middle" transform="rotate(-12 75 174)">CATCHER</text>
-  </svg>
-
-  <div class="controls">
-    <div class="row-4" id="pitch-row">
-      <button class="ctrl active" data-p="4s" onclick="setPitch('4s')">四縫線 152</button>
-      <button class="ctrl" data-p="sl" onclick="setPitch('sl')">滑球 138</button>
-      <button class="ctrl" data-p="cu" onclick="setPitch('cu')">曲球 124</button>
-      <button class="ctrl" data-p="ch" onclick="setPitch('ch')">變速 134</button>
+  <!-- 右下角轉播計分條 -->
+  <div id="scoreboard">
+    <div class="sb-row bat"><span>BAT #7 Y. GALAN</span><span id="sb-avg">.268</span></div>
+    <div class="sb-row pit"><span>P YU-MIN LIN</span><span id="sb-pc">PC: 0</span></div>
+    <div class="sb-team">
+      <span>AWAY (CPU)</span>
+      <span id="sb-away">0</span>
     </div>
-    <div class="row-3">
-      <button class="ctrl" onclick="setPitch('4s')">內角速球</button>
-      <button class="ctrl throw-btn" onclick="throwPitch()">⚾ 暗號投出</button>
-      <button class="ctrl" onclick="setPitch('sl')">外角滑球</button>
+    <div class="sb-team" style="background:rgba(255,255,255,0.06)">
+      <span>HOME (YOU)</span>
+      <span style="display:flex;align-items:center;gap:8px;">
+        <span class="dots"><span class="dot" id="out-1"></span><span class="dot" id="out-2"></span></span>
+        <span id="sb-home">0</span>
+        <span id="sb-count" style="color:#fde047;">0-0</span>
+      </span>
     </div>
   </div>
+
+  <div id="cc-bar">CC: 點好球帶擺手套、選球種，按「投球」開始配球對決（含三振 K / ꓘ 與四壞 BB）</div>
 
   <script type="importmap">
     { "imports": { "three": "https://unpkg.com/three@0.169.0/build/three.module.js" } }
@@ -203,95 +230,82 @@ GAME_HTML = r"""<!DOCTYPE html>
 
     const wrap = document.getElementById('canvas-wrap');
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color('#5ba4e5');
-    scene.fog = new THREE.Fog('#9fd0f5', 70, 210);
+    scene.background = new THREE.Color('#6db3e8');
+    scene.fog = new THREE.Fog('#b8dcf5', 85, 250);
 
-    const camera = new THREE.PerspectiveCamera(58, window.innerWidth / window.innerHeight, 0.1, 300);
-    // 低角度捕手第一人稱（往本壘與投手丘看）
-    camera.position.set(0.0, -3.1, 1.18);
-    camera.lookAt(0.0, 18.4, 1.12);
+    const camera = new THREE.PerspectiveCamera(48, window.innerWidth / window.innerHeight, 0.1, 350);
+    camera.position.set(0.0, -3.4, 1.52);
+    camera.lookAt(0.0, 18.4, 1.25);
 
     const renderer = new THREE.WebGLRenderer({ antialias: true });
     renderer.setSize(window.innerWidth, window.innerHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     wrap.appendChild(renderer.domElement);
 
-    scene.add(new THREE.HemisphereLight('#ffffff', '#8c6239', 1.25));
-    const sun = new THREE.DirectionalLight('#fffbeb', 1.35);
-    sun.position.set(22, 40, 35);
+    scene.add(new THREE.HemisphereLight('#ffffff', '#6b4f35', 1.25));
+    const sun = new THREE.DirectionalLight('#fff7ed', 1.5);
+    sun.position.set(28, 55, 45);
     scene.add(sun);
 
-    // 內野紅土（前景大片紅土）+ 遠方綠草皮
-    const dirt = new THREE.Mesh(
-      new THREE.CircleGeometry(36, 48),
-      new THREE.MeshStandardMaterial({ color: '#c48352', roughness: 0.96 })
-    );
-    dirt.position.set(0, 12, 0);
-    scene.add(dirt);
-
+    // 球場草地、紅土與白線
     const grass = new THREE.Mesh(
-      new THREE.RingGeometry(24, 160, 48),
-      new THREE.MeshStandardMaterial({ color: '#3b8c3b', roughness: 0.92, side: THREE.DoubleSide })
+      new THREE.CircleGeometry(155, 48),
+      new THREE.MeshStandardMaterial({ color: '#3b873e', roughness: 0.92 })
     );
-    grass.position.set(0, 18, 0.01);
     scene.add(grass);
 
-    // 本壘板
-    const plate = new THREE.Mesh(
-      new THREE.BoxGeometry(0.45, 0.45, 0.03),
-      new THREE.MeshStandardMaterial({ color: '#ffffff' })
+    const dirt = new THREE.Mesh(
+      new THREE.CircleGeometry(33, 48),
+      new THREE.MeshStandardMaterial({ color: '#c48352', roughness: 0.95 })
     );
-    plate.position.set(0, 0, 0.02);
-    scene.add(plate);
+    dirt.position.set(0, 14, 0.01);
+    scene.add(dirt);
 
-    // 遠方簡易城市天際線 + 樹木（增加真實球場感）
-    const bldgMat = new THREE.MeshStandardMaterial({ color: '#cbd5e1', roughness: 0.8 });
-    const bldgMat2 = new THREE.MeshStandardMaterial({ color: '#94a3b8', roughness: 0.85 });
-    for (let i = -8; i <= 8; i++) {
-      const h = 4 + (Math.abs(i * 7) % 10);
-      const w = 3.5 + (Math.abs(i * 3) % 4);
-      const b = new THREE.Mesh(new THREE.BoxGeometry(w, 3, h), i % 2 === 0 ? bldgMat : bldgMat2);
-      b.position.set(i * 9.5, 92 + (Math.abs(i) % 3) * 5, h / 2);
-      scene.add(b);
+    // 遠景岩壁／看台感
+    const rockMat = new THREE.MeshStandardMaterial({ color: '#a86b4f', roughness: 0.9 });
+    for (let i = -7; i <= 7; i++) {
+      const h = 9 + ((i * 13 + 99) % 11);
+      const mesa = new THREE.Mesh(new THREE.BoxGeometry(15, 7, h), rockMat);
+      mesa.position.set(i * 15, 118 + (Math.abs(i) % 2) * 5, h / 2 - 1);
+      scene.add(mesa);
     }
 
-    // 精緻 3D 球員（打者近景 + 投手遠景）
-    function makePlayer(jerseyHex, pantsHex, capHex, isBatter = false) {
+    // 精緻 3D 球員
+    function buildPlayer(jersey, pants, helmet, isBatter = false) {
       const g = new THREE.Group();
-      const jMat = new THREE.MeshStandardMaterial({ color: jerseyHex, roughness: 0.6 });
-      const pMat = new THREE.MeshStandardMaterial({ color: pantsHex, roughness: 0.75 });
-      const sMat = new THREE.MeshStandardMaterial({ color: '#f1c27d', roughness: 0.7 });
-      const cMat = new THREE.MeshStandardMaterial({ color: capHex, roughness: 0.45 });
+      const jMat = new THREE.MeshStandardMaterial({ color: jersey, roughness: 0.65 });
+      const pMat = new THREE.MeshStandardMaterial({ color: pants, roughness: 0.8 });
+      const sMat = new THREE.MeshStandardMaterial({ color: '#e5b887', roughness: 0.72 });
+      const hMat = new THREE.MeshStandardMaterial({ color: helmet, roughness: 0.4 });
 
-      const legGeo = new THREE.CylinderGeometry(0.12, 0.09, 0.92, 10);
+      const legGeo = new THREE.CylinderGeometry(0.13, 0.1, 0.96, 10);
       legGeo.rotateX(Math.PI / 2);
-      const lLeg = new THREE.Mesh(legGeo, pMat); lLeg.position.set(-0.20, 0, 0.46);
-      const rLeg = new THREE.Mesh(legGeo, pMat); rLeg.position.set(0.22, -0.06, 0.46);
-      if (isBatter) { lLeg.rotation.x = 0.18; rLeg.rotation.x = -0.18; }
+      const lLeg = new THREE.Mesh(legGeo, pMat); lLeg.position.set(-0.22, 0, 0.48);
+      const rLeg = new THREE.Mesh(legGeo, pMat); rLeg.position.set(0.22, 0, 0.48);
 
-      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.68, 0.36, 0.78), jMat);
-      torso.position.set(0, 0, 1.28);
+      const torso = new THREE.Mesh(new THREE.BoxGeometry(0.76, 0.42, 0.84), jMat);
+      torso.position.set(0, 0, 1.34);
 
-      const head = new THREE.Mesh(new THREE.SphereGeometry(0.22, 14, 14), sMat);
-      head.position.set(0, 0, 1.90);
+      const head = new THREE.Mesh(new THREE.SphereGeometry(0.24, 14, 14), sMat);
+      head.position.set(0, 0, 1.98);
 
-      const helmet = new THREE.Mesh(new THREE.SphereGeometry(0.245, 14, 12), cMat);
-      helmet.position.set(0, -0.02, 1.94);
+      const cap = new THREE.Mesh(new THREE.SphereGeometry(0.26, 14, 12), hMat);
+      cap.position.set(0, -0.02, 2.02);
 
-      const brim = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.24, 0.05), cMat);
-      brim.position.set(0, 0.22, 1.92);
+      const brim = new THREE.Mesh(new THREE.BoxGeometry(0.34, 0.24, 0.05), hMat);
+      brim.position.set(0, 0.24, 2.0);
 
-      g.add(lLeg, rLeg, torso, head, helmet, brim);
+      g.add(lLeg, rLeg, torso, head, cap, brim);
 
       if (isBatter) {
         const batPivot = new THREE.Group();
-        batPivot.position.set(-0.34, 0.10, 1.44);
+        batPivot.position.set(-0.35, 0.05, 1.85);
         const bat = new THREE.Mesh(
-          new THREE.CylinderGeometry(0.035, 0.055, 1.38, 10),
+          new THREE.CylinderGeometry(0.038, 0.058, 1.38, 10),
           new THREE.MeshStandardMaterial({ color: '#d4a373', roughness: 0.5 })
         );
-        bat.rotation.z = Math.PI / 2;
-        bat.position.set(-0.62, 0.18, 0.12);
+        bat.rotation.z = 0.72;
+        bat.position.set(-0.42, 0.18, 0.28);
         batPivot.add(bat);
         g.add(batPivot);
         g.userData.batPivot = batPivot;
@@ -299,149 +313,209 @@ GAME_HTML = r"""<!DOCTYPE html>
       return g;
     }
 
-    const batter = makePlayer('#1d4ed8', '#d1d5db', '#111827', true);
-    batter.position.set(1.12, -0.25, 0); // 站在右側（像你給的參考圖一樣！）
+    const batter = buildPlayer('#6b2d3b', '#d6d3d1', '#1e293b', true);
+    batter.position.set(1.22, -0.25, 0);
     scene.add(batter);
 
-    const pitcher = makePlayer('#f8fafc', '#1e293b', '#1e3a8a', false);
-    pitcher.position.set(0, 18.44, 0.18);
+    const pitcher = buildPlayer('#f8fafc', '#1e293b', '#1e3a8a', false);
+    pitcher.position.set(0, 18.44, 0.22);
     pitcher.rotation.z = Math.PI;
     scene.add(pitcher);
 
-    // 棒球 + 軌跡
     const ball = new THREE.Mesh(
       new THREE.SphereGeometry(0.11, 14, 14),
-      new THREE.MeshStandardMaterial({ color: '#fff7ed', roughness: 0.3 })
+      new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: 0.25 })
     );
-    ball.position.set(0, 18.44, 1.65);
+    ball.position.set(0, 18.44, 1.7);
     scene.add(ball);
 
-    const ZONES = [
-      { label: '高內', x: -0.42, z: 1.44, gx: 36, gy: 36 },
-      { label: '高中', x: 0.00,  z: 1.44, gx: 47, gy: 36 },
-      { label: '高外', x: 0.42,  z: 1.44, gx: 58, gy: 36 },
-      { label: '中內', x: -0.42, z: 1.06, gx: 36, gy: 47 },
-      { label: '紅中', x: 0.00,  z: 1.06, gx: 47, gy: 47 },
-      { label: '中外', x: 0.42,  z: 1.06, gx: 58, gy: 47 },
-      { label: '低內', x: -0.42, z: 0.68, gx: 36, gy: 58 },
-      { label: '低中', x: 0.00,  z: 0.68, gx: 47, gy: 58 },
-      { label: '低外', x: 0.42,  z: 0.68, gx: 58, gy: 58 },
-    ];
+    // 落點指示環（投完後顯示實際進壘位置）
+    const locRing = new THREE.Mesh(
+      new THREE.RingGeometry(0.09, 0.15, 20),
+      new THREE.MeshBasicMaterial({ color: '#38bdf8', side: THREE.DoubleSide })
+    );
+    locRing.visible = false;
+    scene.add(locRing);
 
-    const SPECS = {
-      '4s': { name: '四縫線直球', velo: 152, dx: 0.0,   dz: 0.0,   whiff: 0.08 },
-      'sl': { name: '滑球',       velo: 138, dx: -0.32, dz: -0.08, whiff: 0.20 },
-      'cu': { name: '曲球',       velo: 124, dx: -0.10, dz: -0.32, whiff: 0.22 },
-      'ch': { name: '變速球',     velo: 134, dx: -0.20, dz: -0.16, whiff: 0.16 },
+    const PITCH_DATA = {
+      '4s': { name: '四縫線直球', mph: 96.5, dx: 0.00,  dz: 0.00,  whiff: 0.12 },
+      'sl': { name: '滑球',       mph: 86.8, dx: -0.34, dz: -0.08, whiff: 0.24 },
+      'cb': { name: '曲球',       mph: 78.2, dx: -0.14, dz: -0.36, whiff: 0.26 },
+      'ch': { name: '變速球',     mph: 84.1, dx: -0.22, dz: -0.18, whiff: 0.20 },
     };
 
-    let zoneIdx = 8;
+    // 目標座標（正規化 -1.35 ~ +1.35；[-1,1] 為好球帶內）
+    let targetNormX = 0.35, targetNormY = 0.25;
     let pitchKey = '4s';
     let isRight = true;
-    let balls = 0, strikes = 0, outs = 0, runs = 0, thrown = 0, whiffs = 0;
+    let balls = 0, strikes = 0, outs = 0, awayRuns = 0, homeRuns = 0, pitchCount = 0;
+    let runners = [false, false, false]; // 1B, 2B, 3B
+
     let phase = 'idle', tPitch = 0, swingAmt = 0;
-    let startPos = new THREE.Vector3(0, 18.44, 1.7);
-    let endPos = new THREE.Vector3(0.42, -0.1, 0.68);
-    let lastVelo = 152;
+    let startPos = new THREE.Vector3(0, 18.44, 1.75);
+    let endPos = new THREE.Vector3(0.25, 0, 1.15);
+    let activePitch = PITCH_DATA['4s'];
 
-    const mitt = document.getElementById('catcher-mitt');
-    const grid = document.getElementById('zone-grid');
+    const zoneEl = document.getElementById('strike-zone');
+    const mittEl = document.getElementById('target-mitt');
 
-    ZONES.forEach((z, idx) => {
-      const el = document.createElement('button');
-      el.className = 'zone-cell' + (idx === zoneIdx ? ' selected' : '');
-      el.textContent = z.label;
-      el.onclick = () => {
-        zoneIdx = idx;
-        document.querySelectorAll('.zone-cell').forEach((c, i) => c.classList.toggle('selected', i === idx));
-        moveMitt(idx);
-      };
-      grid.appendChild(el);
-    });
-
-    function moveMitt(idx) {
-      const z = ZONES[idx];
-      // 手套跟著點位微移到對應方向
-      mitt.style.left = (z.gx - 8) + '%';
-      mitt.style.top = (z.gy + 16) + '%';
+    function syncMittUI() {
+      const rect = zoneEl.getBoundingClientRect();
+      const px = rect.left + rect.width * (0.5 + targetNormX * 0.5);
+      const py = rect.top + rect.height * (0.5 - targetNormY * 0.5);
+      mittEl.style.left = px + 'px';
+      mittEl.style.top = py + 'px';
     }
-    moveMitt(zoneIdx);
 
-    window.setPitch = (p) => {
-      pitchKey = p;
-      document.querySelectorAll('#pitch-row .ctrl').forEach(b => b.classList.toggle('active', b.dataset.p === p));
+    function setTargetFromClient(clientX, clientY) {
+      const rect = zoneEl.getBoundingClientRect();
+      const nx = ((clientX - rect.left) / rect.width - 0.5) * 2;
+      const ny = (0.5 - (clientY - rect.top) / rect.height) * 2;
+      targetNormX = Math.max(-1.45, Math.min(1.45, nx));
+      targetNormY = Math.max(-1.45, Math.min(1.45, ny));
+      syncMittUI();
+    }
+
+    zoneEl.addEventListener('pointerdown', (e) => {
+      setTargetFromClient(e.clientX, e.clientY);
+    });
+    window.addEventListener('resize', syncMittUI);
+    syncMittUI();
+
+    window.pickPitch = (k) => {
+      pitchKey = k;
+      document.querySelectorAll('.p-node').forEach(n => n.classList.toggle('active', n.dataset.p === k));
     };
 
     window.toggleSide = () => {
       isRight = !isRight;
-      batter.position.x = isRight ? 1.12 : -1.12;
+      batter.position.x = isRight ? 1.22 : -1.22;
       batter.scale.x = isRight ? 1 : -1;
-      document.getElementById('btn-side').textContent = isRight ? '右打' : '左打';
+      document.getElementById('btn-side').textContent = `打者: ${isRight ? 'R' : 'L'}`;
     };
 
-    window.resetGame = () => {
-      balls = strikes = outs = runs = thrown = whiffs = 0;
-      phase = 'idle';
-      updateHud();
-      document.getElementById('msg').textContent = '新半局開始！點九宮格擺手套';
-    };
-
-    function updateHud() {
-      document.getElementById('hud-count').textContent = `${balls}-${strikes}`;
-      document.getElementById('hud-out').textContent = outs;
-      document.getElementById('hud-runs').textContent = runs;
-      document.getElementById('hud-rate').textContent = thrown ? `${Math.round((whiffs / thrown) * 100)}%` : '0%';
+    function renderHUD() {
+      document.getElementById('sb-count').textContent = `${balls}-${strikes}`;
+      document.getElementById('sb-pc').textContent = `PC: ${pitchCount}`;
+      document.getElementById('sb-away').textContent = awayRuns;
+      document.getElementById('sb-home').textContent = homeRuns;
+      document.getElementById('out-1').classList.toggle('on', outs >= 1);
+      document.getElementById('out-2').classList.toggle('on', outs >= 2);
+      document.getElementById('base-1').classList.toggle('on', runners[0]);
+      document.getElementById('base-2').classList.toggle('on', runners[1]);
+      document.getElementById('base-3').classList.toggle('on', runners[2]);
     }
+
+    function advanceWalk() {
+      if (runners[0] && runners[1] && runners[2]) homeRuns += 1;
+      else if (runners[0] && runners[1]) runners[2] = true;
+      else if (runners[0]) runners[1] = true;
+      runners[0] = true;
+    }
+
+    function advanceHit(bases) {
+      for (let b = 2; b >= 0; b--) {
+        if (runners[b]) {
+          if (b + bases >= 3) homeRuns += 1;
+          else runners[b + bases] = true;
+          runners[b] = false;
+        }
+      }
+      if (bases === 4) homeRuns += 1;
+      else runners[bases - 1] = true;
+    }
+
+    window.resetHalf = () => {
+      balls = strikes = outs = homeRuns = pitchCount = 0;
+      runners = [false, false, false];
+      phase = 'idle';
+      locRing.visible = false;
+      renderHUD();
+      document.getElementById('cc-bar').textContent = 'CC: 新半局開始，重新配球！';
+    };
 
     window.throwPitch = () => {
       if (phase !== 'idle') return;
-      const spec = SPECS[pitchKey];
-      const z = ZONES[zoneIdx];
+      activePitch = PITCH_DATA[pitchKey];
       const s = isRight ? 1 : -1;
-      lastVelo = Math.round(spec.velo + (Math.random() - 0.5) * 4);
-      startPos.set(0.1 * s, 18.44, 1.72);
-      endPos.set(
-        THREE.MathUtils.clamp(z.x + spec.dx * s + (Math.random() - 0.5) * 0.12, -0.85, 0.85),
-        -0.1,
-        THREE.MathUtils.clamp(z.z + spec.dz + (Math.random() - 0.5) * 0.12, 0.35, 1.75)
-      );
+      const mph = (activePitch.mph + (Math.random() - 0.5) * 2.2).toFixed(1);
+
+      const aimX = targetNormX * 0.56;
+      const aimZ = 1.05 + targetNormY * 0.52;
+      const endX = Math.max(-1.05, Math.min(1.05, aimX + activePitch.dx * s + (Math.random() - 0.5) * 0.12));
+      const endZ = Math.max(0.32, Math.min(1.82, aimZ + activePitch.dz + (Math.random() - 0.5) * 0.12));
+
+      startPos.set(0.12 * s, 18.44, 1.76);
+      endPos.set(endX, 0.0, endZ);
       ball.position.copy(startPos);
-      tPitch = 0; swingAmt = 0; phase = 'pitching'; thrown += 1;
-      document.getElementById('msg').textContent = `${spec.name} ${lastVelo} km/h 投出！`;
+      locRing.visible = false;
+      tPitch = 0; swingAmt = 0; phase = 'pitching';
+      pitchCount += 1;
+      document.getElementById('cc-bar').textContent = `CC: ${activePitch.name} (${mph} mph) 投出！`;
     };
 
-    function finishPitch() {
+    function resolvePitch() {
       phase = 'idle';
-      mitt.classList.add('catch-pop');
-      setTimeout(() => mitt.classList.remove('catch-pop'), 160);
+      mittEl.classList.add('pop');
+      setTimeout(() => mittEl.classList.remove('pop'), 150);
 
-      const spec = SPECS[pitchKey];
-      const isHot = (zoneIdx === 4 || zoneIdx === 1) && pitchKey === '4s';
-      const swings = Math.random() < (isHot ? 0.85 : 0.55);
+      locRing.position.set(endPos.x, 0.05, endPos.z);
+      locRing.visible = true;
+
+      const inZone = Math.abs(endPos.x) <= 0.52 && endPos.z >= 0.56 && endPos.z <= 1.54;
+      const isMeatball = Math.abs(endPos.x) < 0.25 && endPos.z > 0.92 && endPos.z < 1.25 && pitchKey === '4s';
+      const swingProb = inZone ? (isMeatball ? 0.88 : 0.68) : 0.28;
+      const swings = Math.random() < swingProb;
 
       if (!swings) {
-        const inZone = Math.abs(endPos.x) <= 0.50 && endPos.z >= 0.54 && endPos.z <= 1.56;
-        if (inZone) { strikes++; whiffs++; document.getElementById('msg').textContent = '👀 好球進壘！捕手接殺'; }
-        else { balls++; document.getElementById('msg').textContent = '壞球！打者選掉了'; }
+        if (inZone) {
+          strikes += 1;
+          if (strikes >= 3) {
+            outs += 1; balls = strikes = 0; runners = [false, false, false];
+            document.getElementById('cc-bar').textContent = 'CC: ꓘ！站著不動的三振出局，漂亮的邊角球！';
+          } else {
+            document.getElementById('cc-bar').textContent = `CC: 好球進壘 (${balls}-${strikes})，主審拉弓！`;
+          }
+        } else {
+          balls += 1;
+          if (balls >= 4) {
+            balls = strikes = 0;
+            advanceWalk();
+            document.getElementById('cc-bar').textContent = 'CC: 四壞保送 (BB)！打者站上一壘。';
+          } else {
+            document.getElementById('cc-bar').textContent = `CC: 壞球，打者沒出棒 (${balls}-${strikes})。`;
+          }
+        }
       } else {
         swingAmt = 1.0;
-        const whiffProb = (isHot ? 0.10 : 0.25) + spec.whiff;
-        if (Math.random() < whiffProb) {
-          strikes++; whiffs++;
-          document.getElementById('msg').textContent = '💨 揮空！配球成功！';
-        } else if (isHot && Math.random() < 0.55) {
-          runs++; balls = strikes = 0;
-          document.getElementById('msg').textContent = '💥 紅中直球被扛出安打/全壘打！';
+        const whiffChance = (inZone ? 0.14 : 0.45) + activePitch.whiff;
+        if (Math.random() < whiffChance) {
+          strikes += 1;
+          if (strikes >= 3) {
+            outs += 1; balls = strikes = 0; runners = [false, false, false];
+            document.getElementById('cc-bar').textContent = `CC: 揮空三振 (K)！${activePitch.name} 徹底壓制！`;
+          } else {
+            document.getElementById('cc-bar').textContent = `CC: 揮空好球 (${balls}-${strikes})！`;
+          }
+        } else if (isMeatball && Math.random() < 0.55) {
+          advanceHit(4);
+          balls = strikes = 0;
+          document.getElementById('cc-bar').textContent = 'CC: 失投紅中被扛出全壘打牆！';
+        } else if (Math.random() < 0.35) {
+          advanceHit(1);
+          balls = strikes = 0;
+          document.getElementById('cc-bar').textContent = 'CC: 穿越安打，跑者推進！';
         } else {
-          outs++; whiffs++; balls = strikes = 0;
-          document.getElementById('msg').textContent = '🧤 打者擊成滾地/飛球出局！';
+          outs += 1; balls = strikes = 0;
+          document.getElementById('cc-bar').textContent = 'CC: 內野滾地／飛球出局！';
         }
       }
 
-      if (strikes >= 3) { outs++; balls = strikes = 0; document.getElementById('msg').textContent = '🔥 三振出局 (K)！'; }
-      else if (balls >= 4) { balls = strikes = 0; document.getElementById('msg').textContent = '四壞保送 (BB)'; }
-      if (outs >= 3) { outs = 0; balls = strikes = 0; document.getElementById('msg').textContent = `半局結束！本局失 ${runs} 分`; }
-      updateHud();
+      if (outs >= 3) {
+        outs = 0; balls = strikes = 0; runners = [false, false, false];
+        document.getElementById('cc-bar').textContent = `CC: 三出局攻守交換！本半局失分 ${homeRuns}。`;
+      }
+      renderHUD();
     }
 
     const clock = new THREE.Clock();
@@ -450,17 +524,17 @@ GAME_HTML = r"""<!DOCTYPE html>
       const dt = Math.min(clock.getDelta(), 0.05);
 
       if (phase === 'pitching') {
-        tPitch += dt * (lastVelo / 140) * 1.15;
+        tPitch += dt * (activePitch.mph / 86) * 1.15;
         const u = Math.min(tPitch, 1);
         ball.position.lerpVectors(startPos, endPos, u);
-        ball.position.z += Math.sin(u * Math.PI) * 0.15;
+        ball.position.z += Math.sin(u * Math.PI) * 0.14;
         if (u > 0.72 && batter.userData.batPivot) {
-          batter.userData.batPivot.rotation.z = -(u - 0.72) * 3.8;
+          batter.userData.batPivot.rotation.z = -(u - 0.72) * 3.6;
         }
-        if (tPitch >= 1) finishPitch();
+        if (tPitch >= 1) resolvePitch();
       } else if (swingAmt > 0 && batter.userData.batPivot) {
-        swingAmt = Math.max(0, swingAmt - dt * 2.5);
-        batter.userData.batPivot.rotation.z = -swingAmt * 1.3;
+        swingAmt = Math.max(0, swingAmt - dt * 2.4);
+        batter.userData.batPivot.rotation.z = -swingAmt * 1.25;
       } else if (batter.userData.batPivot) {
         batter.userData.batPivot.rotation.z = 0;
       }
@@ -479,4 +553,4 @@ GAME_HTML = r"""<!DOCTYPE html>
 </html>
 """
 
-components.html(GAME_HTML, height=640, scrolling=False)
+components.html(GAME_HTML, height=660, scrolling=False)
