@@ -123,16 +123,6 @@ def simulate_pitch(ptype, n_steps=14):
     return np.column_stack([x, y, z])
 
 
-def _bat_xyz(swing_progress, is_right=True, y_offset=0.0):
-    pivot_x = -1.05 if is_right else 1.05
-    ang = np.radians(-115.0 + 180.0 * swing_progress) if is_right else np.radians(-65.0 - 180.0 * swing_progress)
-    bat_len = 1.65
-    tip_x = pivot_x + bat_len * np.cos(ang)
-    tip_y = y_offset + bat_len * np.sin(ang)
-    tip_z = 1.05 + 0.18 - 0.25 * np.sin(swing_progress * np.pi)
-    return [pivot_x, tip_x], [y_offset, tip_y], [1.05, tip_z]
-
-
 def simulate_baseball(v0_kmh, la_deg, sa_deg, backspin_rpm, sidespin_rpm, alt_m, temp_deg, std):
     v0 = v0_kmh / 3.6
     la = np.radians(la_deg)
@@ -294,6 +284,19 @@ def build_stadium_fig(
     pitch_traj, traj, landing_pos,
     enable_animation=True, is_right_batter=True, batter_y=0.0, chart_prefix="sim"
 ):
+    def bat_line(swing_progress):
+        pivot_x = -1.05 if is_right_batter else 1.05
+        ang = (
+            np.radians(-115.0 + 180.0 * swing_progress)
+            if is_right_batter
+            else np.radians(-65.0 - 180.0 * swing_progress)
+        )
+        bat_len = 1.65
+        tip_x = pivot_x + bat_len * np.cos(ang)
+        tip_y = batter_y + bat_len * np.sin(ang)
+        tip_z = 1.05 + 0.18 - 0.25 * np.sin(swing_progress * np.pi)
+        return [pivot_x, tip_x], [batter_y, tip_y], [1.05, tip_z]
+
     fig = go.Figure()
     angles = np.linspace(-45, 45, 50)
     wall_x, wall_y, wall_z = [], [], []
@@ -434,7 +437,7 @@ def build_stadium_fig(
             marker=dict(size=8, color='#FFD166', symbol='diamond', line=dict(color='black', width=1))
         ))
 
-    init_bx, init_by, init_bz = _bat_xyz(0.0, is_right=is_right, y_offset=batter_y)
+    init_bx, init_by, init_bz = bat_line(0.0)
     bat_idx = len(fig.data)
     fig.add_trace(go.Scatter3d(x=init_bx, y=init_by, z=init_bz, mode='lines', name='球棒', line=dict(color='#D4A373', width=9)))
     ball_idx = len(fig.data)
@@ -448,7 +451,7 @@ def build_stadium_fig(
         frames = []
         for i in range(len(pitch_traj)):
             swing_p = max(0.0, (i - len(pitch_traj) * 0.65) / (len(pitch_traj) * 0.35))
-            bx_s, by_s, bz_s = _bat_xyz(min(0.55, swing_p * 0.55), is_right=is_right, y_offset=batter_y)
+            bx_s, by_s, bz_s = bat_line(min(0.55, swing_p * 0.55))
             frames.append(go.Frame(
                 name=f"p_{i}",
                 data=[
@@ -460,7 +463,7 @@ def build_stadium_fig(
             ))
         for i in range(len(hit_pts)):
             swing_p = min(1.0, 0.55 + (i / 5.0) * 0.45)
-            bx_s, by_s, bz_s = _bat_xyz(swing_p, is_right=is_right, y_offset=batter_y)
+            bx_s, by_s, bz_s = bat_line(swing_p)
             frames.append(go.Frame(
                 name=f"h_{i}",
                 data=[
